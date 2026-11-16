@@ -1,0 +1,14 @@
+{
+  "portable": true,
+  "python": "runtime/python.exe",
+  "ffmpeg": "bin/ffmpeg.exe",
+  "cache": "cache/audio",
+  "models": "models",
+  "device_name": "Miraa助手",
+  "address": "",
+  "copy_video": true,
+  "mode": "song",
+  "initialized": false,
+  "custom_ffmpeg": "",
+  "mirror_profile": "auto_cn"
+}

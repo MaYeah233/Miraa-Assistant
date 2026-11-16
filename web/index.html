@@ -1,0 +1,2183 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="miraa-token" content="">
+<title>Miraa助手</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<style>
+:root, [data-theme="light"] {
+  --bg: #f6f8f1;
+  --nav-bg: #fbfdf8;
+  --card: #eef1e8;
+  --item-bg: #f3f5ee;
+  --item-hover: #e9ede2;
+  --item-border: #e1e5da;
+  --input-bg: #f9fbf6;
+  --text: #1a1d18;
+  --muted: #687064;
+  --section: #486838;
+  --accent: #bceb8e;
+  --accent-hover: #b0e47e;
+  --accent-text: #182214;
+  --accent-soft: rgba(188, 235, 142, 0.35);
+  --progress: #4b673b;
+  --progress-track: #dfe5d7;
+  --badge-ok-bg: #e0f0d1;
+  --badge-ok-text: #355226;
+  --badge-warn-bg: #f2e5d2;
+  --badge-warn-text: #734c18;
+  --danger-bg: #f5e2df;
+  --danger-text: #8c2f23;
+  --danger-btn-bg: #f7dfdc;
+  --danger-btn-hover: #f1ccc7;
+  --danger-btn-border: #e5b4ad;
+  --danger-btn-text: #9d291c;
+  --shadow: 0 10px 28px rgba(32, 44, 24, 0.06);
+  --log-bg: #e8ece1;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-theme="auto"] {
+    --bg: #121511;
+    --nav-bg: #181c16;
+    --card: #1c211a;
+    --item-bg: #22281f;
+    --item-hover: #283024;
+    --item-border: #2e362b;
+    --input-bg: #171b15;
+    --text: #e6ebe2;
+    --muted: #949e90;
+    --section: #9cd672;
+    --accent: #a6df75;
+    --accent-hover: #b5e788;
+    --accent-text: #141f0e;
+    --accent-soft: rgba(166, 223, 117, 0.18);
+    --progress: #6c9653;
+    --progress-track: #2a3127;
+    --badge-ok-bg: #26391e;
+    --badge-ok-text: #a9df80;
+    --badge-warn-bg: #3b2f1d;
+    --badge-warn-text: #e3bc7c;
+    --danger-bg: #38211e;
+    --danger-text: #f0a49b;
+    --danger-btn-bg: #3d1e1b;
+    --danger-btn-hover: #4e2622;
+    --danger-btn-border: #66342f;
+    --danger-btn-text: #f59c92;
+    --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    --log-bg: #161a14;
+  }
+}
+
+[data-theme="dark"] {
+  --bg: #121511;
+  --nav-bg: #181c16;
+  --card: #1c211a;
+  --item-bg: #22281f;
+  --item-hover: #283024;
+  --item-border: #2e362b;
+  --input-bg: #171b15;
+  --text: #e6ebe2;
+  --muted: #949e90;
+  --section: #9cd672;
+  --accent: #a6df75;
+  --accent-hover: #b5e788;
+  --accent-text: #141f0e;
+  --accent-soft: rgba(166, 223, 117, 0.18);
+  --progress: #6c9653;
+  --progress-track: #2a3127;
+  --badge-ok-bg: #26391e;
+  --badge-ok-text: #a9df80;
+  --badge-warn-bg: #3b2f1d;
+  --badge-warn-text: #e3bc7c;
+  --danger-bg: #38211e;
+  --danger-text: #f0a49b;
+  --danger-btn-bg: #3d1e1b;
+  --danger-btn-hover: #4e2622;
+  --danger-btn-border: #66342f;
+  --danger-btn-text: #f59c92;
+  --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  --log-bg: #161a14;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: 228px;
+  flex-shrink: 0;
+  background: var(--nav-bg);
+  border-right: 1px solid var(--item-border);
+  padding: 26px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.brand {
+  padding: 0 6px;
+}
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.brand-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.brand-wordmark {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+.brand-pill {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.brand-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  border: 0;
+  border-radius: 16px;
+  padding: 11px 14px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+.nav-btn:hover { background: var(--item-bg); }
+.nav-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.nav-btn svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--item-border);
+}
+.sidebar-disclaimer {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  background: var(--card);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.theme-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: var(--card);
+  padding: 4px;
+  border-radius: 12px;
+}
+.theme-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 4px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.theme-btn.active {
+  background: var(--nav-bg);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+}
+
+.live-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 10px;
+  background: var(--card);
+  border-radius: 12px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.dot.active {
+  background: var(--progress);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 28px 34px 48px;
+}
+.container {
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+.page { display: none; }
+.page.active { display: block; }
+
+.page-header {
+  margin-bottom: 20px;
+}
+.page-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.page-hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.section-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--section);
+  margin: 18px 0 8px 4px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 20px;
+  padding: 18px 20px;
+  margin-bottom: 14px;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.field-row:last-child { margin-bottom: 0; }
+.field-label {
+  width: 132px;
+  flex-shrink: 0;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+input[type="text"], select {
+  flex: 1;
+  min-width: 0;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--item-border);
+  border-radius: 12px;
+  padding: 9px 12px;
+  font: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+input[type="text"]:focus, select:focus {
+  border-color: var(--section);
+}
+input[readonly] {
+  opacity: 0.9;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--item-border);
+  background: var(--item-bg);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, opacity 0.14s ease;
+}
+.btn:hover:not(:disabled) { background: var(--item-hover); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn.danger {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  border-color: transparent;
+}
+.btn.sm { padding: 6px 12px; font-size: 12.5px; border-radius: 10px; }
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.segmented {
+  display: inline-flex;
+  background: var(--item-bg);
+  border: 1px solid var(--item-border);
+  border-radius: 12px;
+  padding: 3px;
+  gap: 3px;
+}
+.seg-opt {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.seg-opt.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.hint-line {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 6px 0 0 142px;
+}
+
+.list-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+.list-empty {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+  background: var(--item-bg);
+  border: 1px dashed var(--item-border);
+  border-radius: 14px;
+  font-size: 13px;
+}
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--item-bg);
+  border: 1px solid var(--item-border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.list-item:hover { background: var(--item-hover); }
+.list-item.selected {
+  border-color: var(--section);
+  box-shadow: inset 0 0 0 1px var(--section);
+}
+.list-main {
+  flex: 1;
+  min-width: 0;
+}
+.list-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.badge.ok { background: var(--badge-ok-bg); color: var(--badge-ok-text); }
+.badge.warn { background: var(--badge-warn-bg); color: var(--badge-warn-text); }
+
+.check-box {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--progress);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.progress-track {
+  width: 100%;
+  height: 10px;
+  background: var(--progress-track);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--progress);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.status-text {
+  margin: 10px 0 14px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  cursor: pointer;
+  font-size: 13.5px;
+}
+.toggle-row input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--progress);
+  cursor: pointer;
+}
+
+.log-box {
+  background: var(--log-bg);
+  border: 1px solid var(--item-border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  height: 148px;
+  overflow-y: auto;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.drop-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  border: 1px dashed var(--item-border);
+  background: var(--item-bg);
+  color: var(--muted);
+  font-size: 12.5px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.drop-banner svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--section);
+}
+.drop-active {
+  outline: 2px dashed var(--section);
+  outline-offset: -3px;
+}
+.card.drop-active .drop-banner,
+.field-row.drop-active {
+  background: var(--accent-soft);
+  border-radius: 12px;
+}
+
+.btn.shutdown-btn {
+  width: 100%;
+  background: var(--danger-btn-bg);
+  color: var(--danger-btn-text);
+  border-color: var(--danger-btn-border);
+}
+.btn.shutdown-btn:hover:not(:disabled) {
+  background: var(--danger-btn-hover);
+}
+
+.dep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dep-item {
+  background: var(--item-bg);
+  border: 1px solid var(--item-border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dep-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dep-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+.dep-meta {
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+.arch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.init-card.collapsed .arch-grid {
+  margin-bottom: 0;
+}
+.arch-box {
+  background: var(--item-bg);
+  border: 1px solid var(--item-border);
+  border-radius: 14px;
+  padding: 11px 13px;
+}
+.arch-box h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--section);
+}
+.arch-box p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 22, 16, 0.56);
+  backdrop-filter: blur(4px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 120;
+}
+.modal-backdrop.show {
+  display: flex;
+}
+.modal-card {
+  width: 100%;
+  max-width: 720px;
+  max-height: 90vh;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--item-border);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal-head {
+  padding: 20px 24px 14px;
+  background: var(--nav-bg);
+  border-bottom: 1px solid var(--item-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+.modal-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.modal-body {
+  padding: 18px 24px;
+  overflow-y: auto;
+  flex: 1;
+}
+.modal-foot {
+  padding: 14px 24px;
+  background: var(--nav-bg);
+  border-top: 1px solid var(--item-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.wizard-steps {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.wizard-step-pill {
+  flex: 1;
+  text-align: center;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.wizard-step-pill.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+@media (max-width: 700px) {
+  .arch-grid { grid-template-columns: 1fr; }
+}
+
+.floating-save-btn {
+  position: fixed;
+  right: 28px;
+  bottom: 26px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+.floating-save-btn:hover {
+  background: var(--accent-hover);
+  transform: translateY(-1px);
+}
+.floating-save-btn.saved {
+  background: var(--progress);
+  color: #ffffff;
+}
+#page-advanced {
+  padding-bottom: 76px;
+}
+
+.toast {
+  position: fixed;
+  right: 24px;
+  bottom: 88px;
+  max-width: 420px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  background: var(--nav-bg);
+  color: var(--text);
+  border: 1px solid var(--item-border);
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 99;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast.error { background: var(--danger-bg); color: var(--danger-text); border-color: transparent; }
+
+@media (max-width: 820px) {
+  .layout { flex-direction: column; padding-bottom: 76px; }
+  .sidebar {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: 14px;
+    top: auto;
+    height: auto;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--item-border);
+    box-shadow: var(--shadow);
+    z-index: 50;
+  }
+  .brand, .live-pill, .sidebar-disclaimer, #shutdownBtn { display: none; }
+  .nav { flex-direction: row; gap: 4px; }
+  .nav-btn { width: auto; padding: 8px 14px; border-radius: 999px; font-size: 13px; }
+  .sidebar-foot { margin-top: 0; padding-top: 0; border-top: 0; }
+  .main { padding: 20px 16px 36px; }
+  .floating-save-btn { right: 18px; bottom: 84px; padding: 11px 18px; font-size: 14px; }
+  .toast { bottom: 142px; }
+  .field-row { flex-direction: column; align-items: stretch; }
+  .field-label { width: auto; }
+  .hint-line { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-row">
+        <img src="/icon.png" alt="Miraa" class="brand-logo">
+        <div>
+          <div class="brand-title-row">
+            <span class="brand-wordmark">Miraa</span>
+            <span class="brand-pill">助手</span>
+          </div>
+          <div class="brand-sub" id="versionLabel">v0.3.1</div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="页面导航">
+      <button class="nav-btn active" data-page="process">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h14"/><circle cx="19" cy="12" r="2"/></svg>
+        <span>字幕处理</span>
+      </button>
+      <button class="nav-btn" data-page="transfer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/><path d="M4 20h16"/></svg>
+        <span>投送</span>
+      </button>
+      <button class="nav-btn" data-page="advanced">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>高级</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="sidebar-disclaimer">Miraa助手为第三方工具，与 Miraa 官方无关。仅供个人学习使用，请在下载后 24 小时内删除。</div>
+      <div class="live-pill">
+        <span class="dot" id="liveDot"></span>
+        <span id="liveText">空闲</span>
+      </div>
+      <div class="theme-switch" role="group" aria-label="深浅色主题">
+        <button class="theme-btn" data-theme-val="auto">自动</button>
+        <button class="theme-btn" data-theme-val="light">浅色</button>
+        <button class="theme-btn" data-theme-val="dark">深色</button>
+      </div>
+      <button class="btn sm shutdown-btn" id="shutdownBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        <span>退出助手</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="container">
+
+      <!-- 字幕处理页 -->
+      <section class="page active" id="page-process">
+        <div class="page-header">
+          <h1 class="page-title">字幕处理</h1>
+          <p class="page-hint">导入视频和字幕，自动生成日语逐词时间轴并同步中文字幕。</p>
+        </div>
+
+        <div class="section-label">素材输入</div>
+        <div class="card" id="processInputCard">
+          <div class="drop-banner" id="processDropBanner">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>把同组视频和对应字幕拖到这里（每次 1 个视频，可同时带 1 个双语字幕或日/中分轨字幕）</span>
+          </div>
+          <div class="field-row" data-drop-target="inVideo">
+            <span class="field-label">视频</span>
+            <input type="text" id="inVideo" placeholder="拖入或选择视频 / 音频文件">
+            <button class="btn proc-ctrl" data-pick="inVideo" data-filter="video">选择…</button>
+          </div>
+          <div class="field-row">
+            <span class="field-label">字幕模式</span>
+            <div class="segmented" id="layoutSeg">
+              <button type="button" class="seg-opt active proc-ctrl" data-layout="bilingual">双语字幕</button>
+              <button type="button" class="seg-opt proc-ctrl" data-layout="separate">日语 / 中文分开</button>
+            </div>
+          </div>
+
+          <div id="bilingualBox">
+            <div class="field-row" data-drop-target="inSubtitle">
+              <span class="field-label">双语 LRC / SRT</span>
+              <input type="text" id="inSubtitle" placeholder="拖入或选择双语字幕文件">
+              <button class="btn proc-ctrl" data-pick="inSubtitle" data-filter="subtitle">选择…</button>
+            </div>
+            <div class="hint-line">日语在前、中文在后。双语 SRT 每条两行，或相同时间的两条。</div>
+          </div>
+
+          <div id="separateBox" style="display:none">
+            <div class="field-row" data-drop-target="inJapanese">
+              <span class="field-label">日语 LRC / SRT</span>
+              <input type="text" id="inJapanese" placeholder="拖入或选择日语字幕文件">
+              <button class="btn proc-ctrl" data-pick="inJapanese" data-filter="subtitle">选择…</button>
+            </div>
+            <div class="field-row" data-drop-target="inChinese">
+              <span class="field-label">中文（可选）</span>
+              <input type="text" id="inChinese" placeholder="可选：拖入或选择中文字幕文件">
+              <button class="btn proc-ctrl" data-pick="inChinese" data-filter="subtitle">选择…</button>
+            </div>
+            <div class="hint-line">两份字幕按顺序逐句对应；只有日语时可不选中文。</div>
+          </div>
+
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn proc-ctrl" id="addJobBtn">加入批量队列</button>
+            <button class="btn proc-ctrl" id="removeJobBtn">移除所选</button>
+            <button class="btn proc-ctrl" id="clearInputBtn">清空输入</button>
+          </div>
+        </div>
+
+        <div class="section-label">批量队列（单个视频可直接点“开始处理”）</div>
+        <div class="card">
+          <div class="list-box" id="jobsList"></div>
+        </div>
+
+        <div class="section-label">处理进度</div>
+        <div class="card">
+          <div class="progress-track"><div class="progress-fill" id="progressBar"></div></div>
+          <div class="status-text" id="processStatus">选好视频和字幕后点击“开始处理”，完成后到“投送”页面传到手机。</div>
+          <div class="btn-row">
+            <button class="btn primary" id="startProcessBtn">开始处理</button>
+            <button class="btn danger" id="cancelProcessBtn" disabled>停止处理</button>
+            <button class="btn" id="openOutputBtn">打开 output</button>
+          </div>
+          <div class="hint-line" style="margin-left:0;margin-top:10px">处理结果会保存在 output 文件夹中；完成后不会自动发送到手机。</div>
+        </div>
+      </section>
+
+      <!-- 投送页 -->
+      <section class="page" id="page-transfer">
+        <div class="page-header">
+          <h1 class="page-title">投送</h1>
+          <p class="page-hint">勾选处理好的素材开始投送，然后用手机端 Miraa 接收下载。</p>
+        </div>
+
+        <div class="section-label">结果目录</div>
+        <div class="card">
+          <div class="field-row">
+            <input type="text" id="libraryRootInput" readonly>
+            <button class="btn" id="chooseLibBtn">选择目录…</button>
+          </div>
+          <div class="btn-row" style="margin-top:12px">
+            <button class="btn sm" id="useOutputBtn">本地 output</button>
+            <button class="btn sm" id="refreshLibBtn">刷新列表</button>
+            <button class="btn sm" id="selectAllLibBtn">全选</button>
+            <button class="btn sm" id="clearSelLibBtn">取消选择</button>
+            <span id="libraryInfo" style="margin-left:auto;font-size:12.5px;color:var(--muted)">正在读取结果…</span>
+          </div>
+        </div>
+
+        <div class="section-label">已处理素材</div>
+        <div class="card">
+          <div class="list-box" id="libraryList" style="max-height:360px"></div>
+        </div>
+
+        <div class="card">
+          <div class="btn-row">
+            <button class="btn primary" id="sendCheckedBtn">投送勾选的素材</button>
+            <button class="btn danger" id="stopShareBtn" disabled>停止投送</button>
+            <button class="btn" id="openSelectedResultBtn">打开所选结果目录</button>
+          </div>
+          <div class="status-text" id="shareStatus" style="margin-bottom:4px">尚未投送</div>
+          <div class="hint-line" style="margin-left:0">开始投送后，同一 Wi-Fi 下的手机 Miraa 即可接收下载；如果搜不到电脑，请在“高级”里检查网络选择。</div>
+        </div>
+      </section>
+
+      <!-- 高级页 -->
+      <section class="page" id="page-advanced">
+        <div class="page-header">
+          <h1 class="page-title">高级</h1>
+          <p class="page-hint">检查运行组件、调整处理选项和投送网络，也可以手动搭配文件直接投送。</p>
+        </div>
+
+        <div class="section-label">初始化与环境检查</div>
+        <div class="card init-card collapsed" id="initCard">
+          <div class="btn-row" style="margin-bottom:12px">
+            <span id="initSummaryBadge" class="badge">正在检测…</span>
+            <span id="initSummaryText" style="font-size:13px;color:var(--muted);flex:1">查看各项组件的安装状态，如果有缺失或损坏可以在这里安装或重装</span>
+            <button class="btn sm" id="toggleInitDetailsBtn" type="button" aria-expanded="false">展开详情</button>
+            <button class="btn sm" id="recheckDepsBtn">重新检测</button>
+            <button class="btn sm primary" id="openWizardBtn">打开初始化向导</button>
+          </div>
+          <div class="arch-grid">
+            <div class="arch-box">
+              <h4>字幕处理</h4>
+              <p>需要 Python 运行库、FFmpeg 和 Whisper 模型（歌曲模式还需要人声分离模型）。</p>
+            </div>
+            <div class="arch-box">
+              <h4>投送到手机</h4>
+              <p>只需要 Python 基础库和 FFmpeg，不用下载大模型也能使用。</p>
+            </div>
+          </div>
+          <div id="installerProgressBox" style="display:none;margin:12px 0;padding:12px;border-radius:14px;background:var(--item-bg);border:1px solid var(--item-border)">
+            <div class="btn-row" style="justify-content:space-between;margin-bottom:6px">
+              <strong id="installerMsg" style="font-size:13px">准备安装…</strong>
+              <button class="btn sm danger" id="cancelInstallBtn">取消</button>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="installerBar"></div></div>
+            <div id="installerSub" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+          </div>
+          <div id="initDetailsPanel" style="display:none">
+            <div class="field-row" style="margin-bottom:10px">
+              <span class="field-label">下载源</span>
+              <select id="initMirrorSelect"></select>
+              <button class="btn sm" id="installShareMissingBtn">仅装投送必需项</button>
+              <button class="btn sm primary" id="installAllMissingBtn">一键安装缺失项</button>
+            </div>
+            <div class="field-row" style="margin-bottom:12px">
+              <span class="field-label">自定义 FFmpeg</span>
+              <input type="text" id="customFfmpegInput" placeholder="留空将自动查找电脑上的 FFmpeg；如需指定请选文件夹">
+              <button class="btn sm" id="pickFfmpegBtn">选择…</button>
+              <button class="btn sm" id="testFfmpegBtn">测试并应用</button>
+              <button class="btn sm" id="resetFfmpegBtn">自动发现</button>
+            </div>
+            <div class="dep-list" id="depList"></div>
+          </div>
+        </div>
+
+        <div class="section-label">处理设置</div>
+        <div class="card">
+          <label class="toggle-row"><input type="checkbox" id="optCopyVideo"><span>把视频一起复制到 output 文件夹（方便以后整夹查找和投送）</span></label>
+          <div class="field-row" style="margin-top:8px">
+            <span class="field-label">对齐模式</span>
+            <div class="segmented" id="modeSeg">
+              <button type="button" class="seg-opt active" data-mode="song">歌曲：分离人声后对齐</button>
+              <button type="button" class="seg-opt" data-mode="dialogue">对话：直接对齐</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label">投送网络</div>
+        <div class="card">
+          <div class="field-row">
+            <span class="field-label">电脑网络</span>
+            <select id="optAddress"></select>
+            <button class="btn" id="refreshNetBtn">刷新</button>
+          </div>
+          <div class="field-row">
+            <span class="field-label">手机上显示为</span>
+            <input type="text" id="optDeviceName" placeholder="Miraa助手">
+          </div>
+        </div>
+
+        <div class="section-label">手动投送配对</div>
+        <div class="card" id="manualInputCard">
+          <div class="drop-banner" id="manualDropBanner">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>可以把视频、日语逐词 JSON 和中文 SRT 拖到这里</span>
+          </div>
+          <div class="field-row" data-drop-target="manVideo">
+            <span class="field-label">视频</span>
+            <input type="text" id="manVideo" placeholder="拖入或选择视频/音频文件">
+            <button class="btn" data-pick="manVideo" data-filter="video">选择…</button>
+          </div>
+          <div class="field-row" data-drop-target="manJapanese">
+            <span class="field-label">日语逐词 JSON</span>
+            <input type="text" id="manJapanese" placeholder="拖入或选择原生逐词 JSON">
+            <button class="btn" data-pick="manJapanese" data-filter="json">选择…</button>
+          </div>
+          <div class="field-row" data-drop-target="manChinese">
+            <span class="field-label">中文 SRT（可选）</span>
+            <input type="text" id="manChinese" placeholder="可选：拖入或选择中文 SRT">
+            <button class="btn" data-pick="manChinese" data-filter="srt">选择…</button>
+          </div>
+          <div class="field-row">
+            <span class="field-label">素材名称（可选）</span>
+            <input type="text" id="manTitle" placeholder="留空则使用视频文件名">
+          </div>
+          <label class="toggle-row" style="margin-top:6px"><input type="checkbox" id="manSyncCn" checked><span>中文逐句跟随日语；保留原中文文件</span></label>
+          <div class="btn-row" style="margin-top:10px;margin-bottom:12px">
+            <button class="btn sm" id="manAddBtn">添加</button>
+            <button class="btn sm" id="manUpdateBtn">更新所选</button>
+            <button class="btn sm" id="manRemoveBtn">移除所选</button>
+            <button class="btn sm" id="manImportBtn">导入旧处理报告</button>
+          </div>
+          <div class="list-box" id="manualList" style="max-height:200px"></div>
+          <div class="btn-row" style="margin-top:12px">
+            <button class="btn primary" id="manualSendBtn">投送手动列表</button>
+            <button class="btn danger" id="manualStopBtn" disabled>停止投送</button>
+          </div>
+        </div>
+
+        <div class="section-label">运行日志</div>
+        <div class="card">
+          <div class="log-box" id="logBox"></div>
+        </div>
+
+        <button class="floating-save-btn" id="saveSettingsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span id="saveSettingsLabel">保存设置</span>
+        </button>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="initWizardModal" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2>Miraa助手 · 初始化向导</h2>
+        <p>首次使用前，请按步骤检查本机运行环境，并按需配置工具与模型。</p>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="wizard-steps">
+        <div class="wizard-step-pill active" data-wstep="1">1. 环境检查报告</div>
+        <div class="wizard-step-pill" data-wstep="2">2. 配置 FFmpeg</div>
+        <div class="wizard-step-pill" data-wstep="3">3. 安装或修复依赖</div>
+      </div>
+
+      <div id="wizardStep1">
+        <div class="drop-banner" style="margin-bottom:12px">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <span>这是当前电脑的环境检查报告（本页只显示缺失项，不执行安装）。请点击右下角<strong>「下一步」</strong>配置 FFmpeg 并开始安装缺失组件。</span>
+        </div>
+        <div class="arch-grid">
+          <div class="arch-box">
+            <h4>字幕处理</h4>
+            <p>需要 Python 运行库、FFmpeg 和语音识别模型（歌曲模式还需人声分离模型）。</p>
+          </div>
+          <div class="arch-box">
+            <h4>局域网投送</h4>
+            <p>仅需 Python 基础库和 FFmpeg。如果只投送已处理好的视频，可跳过大模型下载。</p>
+          </div>
+        </div>
+        <div class="dep-list" id="wizardDepSummary"></div>
+      </div>
+
+      <div id="wizardStep2" style="display:none">
+        <p style="margin-top:0;color:var(--muted);font-size:13.5px">系统会自动查找包内 <code>bin/</code> 或电脑 <code>PATH</code> 中的 FFmpeg；若你安装在其他目录，可手动指定并测试。</p>
+        <div class="card" style="margin-bottom:10px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:6px">当前检测状态：<span id="wizFfmpegStatus">检测中…</span></div>
+          <div id="wizFfmpegDetail" style="font-size:12.5px;color:var(--muted);word-break:break-all"></div>
+        </div>
+        <div class="field-row">
+          <span class="field-label">指定 FFmpeg 目录</span>
+          <input type="text" id="wizFfmpegInput" placeholder="选择包含 ffmpeg.exe 的文件夹，或留空自动发现">
+          <button class="btn sm" id="wizPickFfmpegDirBtn">选目录…</button>
+        </div>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn sm primary" id="wizTestFfmpegBtn">测试并应用</button>
+          <button class="btn sm" id="wizAutoFfmpegBtn">恢复自动发现</button>
+          <button class="btn sm" id="wizDownloadFfmpegBtn">从国内源下载 FFmpeg</button>
+        </div>
+      </div>
+
+      <div id="wizardStep3" style="display:none">
+        <div class="field-row" style="margin-bottom:12px">
+          <span class="field-label">下载镜像源</span>
+          <select id="wizMirrorSelect"></select>
+          <button class="btn sm" id="wizInstallShareBtn">仅装投送必需项</button>
+          <button class="btn sm primary" id="wizInstallAllBtn">一键安装缺失项</button>
+        </div>
+        <div id="wizInstallProgress" style="display:none;margin-bottom:12px;padding:12px;border-radius:14px;background:var(--card)">
+          <div class="btn-row" style="justify-content:space-between;margin-bottom:6px">
+            <strong id="wizInstallMsg" style="font-size:13px">准备中…</strong>
+            <button class="btn sm danger" id="wizCancelInstallBtn">取消</button>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="wizInstallBar"></div></div>
+          <div id="wizInstallSub" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+        </div>
+        <div class="dep-list" id="wizInstallList"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn sm" id="wizardSkipFootBtn">跳过，稍后在“高级”设置</button>
+      <div class="btn-row">
+        <button class="btn sm" id="wizardPrevBtn" style="display:none">上一步</button>
+        <button class="btn sm primary" id="wizardNextBtn">下一步</button>
+        <button class="btn sm primary" id="wizardFinishBtn" style="display:none">完成初始化</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="depErrorModal" role="dialog" aria-modal="true">
+  <div class="modal-card" style="max-width:520px">
+    <div class="modal-head">
+      <div>
+        <h2 id="depErrTitle">缺少必需组件</h2>
+        <p id="depErrSub">缺少以下组件，暂时无法继续</p>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="card" style="background:var(--danger-bg);color:var(--danger-text);margin-bottom:10px" id="depErrBody"></div>
+      <p style="margin:0;font-size:13px;color:var(--muted)">可能是尚未完成初始化，或者相关文件被删除了。点击下方按钮去初始化界面安装或修复即可。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn sm" id="depErrCloseBtn">知道了</button>
+      <button class="btn sm primary" id="depErrFixBtn">前往初始化安装 / 修复</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const MIRAA_TOKEN = document.querySelector('meta[name="miraa-token"]')?.content || '';
+let state = null;
+let currentPage = 'process';
+let currentLayout = 'bilingual';
+let currentMode = 'song';
+let selectedJobs = new Set();
+let focusedLibraryId = null;
+let selectedManualIdx = -1;
+let settingsDirty = false;
+let toastTimer = null;
+let initStatus = null;
+let wizardStep = 1;
+let wizardCheckedOnBoot = false;
+let shownDepErrKey = '';
+let initDetailsUserPref = null;
+
+function setInitDetailsExpanded(expanded) {
+  const card = $('initCard');
+  const panel = $('initDetailsPanel');
+  const btn = $('toggleInitDetailsBtn');
+  if (!card || !panel || !btn) return;
+  card.classList.toggle('collapsed', !expanded);
+  panel.style.display = expanded ? '' : 'none';
+  btn.textContent = expanded ? '收起详情' : '展开详情';
+  btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+}
+
+function showDepErrorModal(dep) {
+  if (!dep) return;
+  $('depErrTitle').textContent = dep.title || '缺少依赖组件';
+  $('depErrSub').textContent = `受影响组件：${dep.component || '未知'}`;
+  $('depErrBody').textContent = dep.message || '请前往初始化界面检查并安装缺失的依赖。';
+  $('depErrorModal').classList.add('show');
+}
+
+function showToast(msg, isError = false) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3400);
+}
+
+async function api(path, body = null) {
+  const headers = { 'X-Miraa-Token': MIRAA_TOKEN };
+  const opts = body === null
+    ? { method: 'GET', headers }
+    : { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const resp = await fetch(path, opts);
+  const data = await resp.json();
+  if (!resp.ok) {
+    const err = new Error(data.error || '请求失败');
+    if (data.missing_dependency) err.missing_dependency = data.missing_dependency;
+    throw err;
+  }
+  return data;
+}
+
+function applyTheme(mode) {
+  document.documentElement.setAttribute('data-theme', mode);
+  localStorage.setItem('miraa_theme', mode);
+  document.querySelectorAll('.theme-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.themeVal === mode);
+  });
+}
+
+function switchPage(page) {
+  currentPage = page;
+  document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === 'page-' + page));
+  document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.page === page));
+  if (page === 'transfer') api('/api/library/refresh', {}).then(renderState).catch(() => {});
+}
+
+function setLayout(layout) {
+  currentLayout = layout;
+  $('bilingualBox').style.display = layout === 'bilingual' ? '' : 'none';
+  $('separateBox').style.display = layout === 'separate' ? '' : 'none';
+  document.querySelectorAll('#layoutSeg .seg-opt').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.layout === layout);
+  });
+}
+
+function setMode(mode) {
+  currentMode = mode;
+  document.querySelectorAll('#modeSeg .seg-opt').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+}
+
+function collectSettings() {
+  return {
+    copy_video: $('optCopyVideo').checked,
+    mode: currentMode,
+    address: $('optAddress').value,
+    device_name: $('optDeviceName').value.trim() || 'Miraa助手',
+  };
+}
+
+function renderState(next) {
+  if (!next) return;
+  state = next;
+  $('versionLabel').textContent = `v${next.version}`;
+
+  // Live indicator
+  if (next.processing) {
+    $('liveDot').classList.add('active');
+    $('liveText').textContent = '字幕处理中';
+  } else if (next.sharing || next.sharing_preparing) {
+    $('liveDot').classList.add('active');
+    $('liveText').textContent = next.sharing ? '局域网投送中' : '准备投送中';
+  } else {
+    $('liveDot').classList.remove('active');
+    $('liveText').textContent = '空闲';
+  }
+
+  // Processing controls
+  document.querySelectorAll('.proc-ctrl').forEach(el => el.disabled = next.processing);
+  $('startProcessBtn').disabled = next.processing;
+  $('cancelProcessBtn').disabled = !next.processing;
+  $('progressBar').style.width = `${Math.max(0, Math.min(100, next.progress || 0))}%`;
+  $('processStatus').textContent = next.status;
+
+  // Jobs list
+  const jobsBox = $('jobsList');
+  jobsBox.innerHTML = '';
+  if (!next.jobs.length) {
+    jobsBox.innerHTML = '<div class="list-empty">还没有待处理的任务；在上方选好视频和字幕后，直接点“开始处理”即可</div>';
+  } else {
+    next.jobs.forEach(job => {
+      const row = document.createElement('div');
+      row.className = 'list-item' + (selectedJobs.has(job.id) ? ' selected' : '');
+      row.onclick = () => {
+        if (next.processing) return;
+        if (selectedJobs.has(job.id)) selectedJobs.delete(job.id);
+        else selectedJobs.add(job.id);
+        renderState(state);
+      };
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.className = 'check-box';
+      chk.checked = selectedJobs.has(job.id);
+      chk.disabled = next.processing;
+      chk.onclick = e => {
+        e.stopPropagation();
+        if (chk.checked) selectedJobs.add(job.id);
+        else selectedJobs.delete(job.id);
+        row.classList.toggle('selected', chk.checked);
+      };
+      const main = document.createElement('div');
+      main.className = 'list-main';
+      main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
+      main.querySelector('.list-title').textContent = job.title || job.video;
+      main.querySelector('.list-sub').textContent = job.layout === 'bilingual' ? '双语字幕' : '日语 / 中文分开';
+      const badge = document.createElement('span');
+      badge.className = 'badge' + (job.status === '完成' ? ' ok' : (job.status === '失败' ? ' warn' : ''));
+      badge.textContent = job.status;
+      row.append(chk, main, badge);
+      jobsBox.append(row);
+    });
+  }
+
+  // Library
+  $('libraryRootInput').value = next.library_root;
+  const checkedSet = new Set(next.checked || []);
+  const readyCount = next.library_items.filter(i => i.ready).length;
+  $('libraryInfo').textContent = next.library_errors && next.library_errors.length
+    ? '部分目录无法读取：' + next.library_errors.join('；').slice(0, 120)
+    : `${readyCount} 项可投送，已选 ${checkedSet.size} 项（自动刷新）`;
+
+  const libBox = $('libraryList');
+  const prevScroll = libBox.scrollTop;
+  libBox.innerHTML = '';
+  if (!next.library_items.length) {
+    libBox.innerHTML = '<div class="list-empty">还没有可投送的素材，请先在“字幕处理”生成或选择其他目录</div>';
+  } else {
+    next.library_items.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'list-item' + (focusedLibraryId === item.id ? ' selected' : '');
+      row.onclick = () => {
+        focusedLibraryId = item.id;
+        if (item.ready) {
+          api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
+        } else {
+          renderState(state);
+        }
+      };
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.className = 'check-box';
+      chk.checked = checkedSet.has(item.id);
+      chk.disabled = !item.ready;
+      chk.onclick = e => {
+        e.stopPropagation();
+        focusedLibraryId = item.id;
+        if (item.ready) api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
+      };
+      const main = document.createElement('div');
+      main.className = 'list-main';
+      main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
+      main.querySelector('.list-title').textContent = item.entry.title;
+      const tracks = item.entry.chinese ? '日语逐词 + 中文' : '日语逐词';
+      const created = (item.created || '').split('+')[0].replace('T', ' ');
+      main.querySelector('.list-sub').textContent = `${created} · ${tracks}`;
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + (item.ready ? 'ok' : 'warn');
+      badge.textContent = item.status;
+      row.append(chk, main, badge);
+      libBox.append(row);
+    });
+    libBox.scrollTop = prevScroll;
+  }
+
+  // Share buttons
+  const shareBusy = next.sharing || next.sharing_preparing;
+  $('sendCheckedBtn').disabled = shareBusy;
+  $('manualSendBtn').disabled = shareBusy;
+  $('stopShareBtn').disabled = !shareBusy;
+  $('manualStopBtn').disabled = !shareBusy;
+  $('shareStatus').textContent = next.share_status;
+
+  // Always refresh available network adapters without discarding unsaved edits to other settings
+  const sel = $('optAddress');
+  const prevAddr = settingsDirty ? sel.value : (next.settings.address || '');
+  sel.innerHTML = '';
+  if (!next.addresses.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '未检测到可用局域网适配器';
+    sel.append(opt);
+  } else {
+    next.addresses.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.address;
+      opt.textContent = `${item.label} — ${item.address}`;
+      sel.append(opt);
+    });
+    if (prevAddr && [...sel.options].some(o => o.value === prevAddr)) {
+      sel.value = prevAddr;
+    } else if (next.settings.address && [...sel.options].some(o => o.value === next.settings.address)) {
+      sel.value = next.settings.address;
+    }
+  }
+
+  // Settings (only sync inputs when user isn't actively editing)
+  if (!settingsDirty) {
+    $('optCopyVideo').checked = !!next.settings.copy_video;
+    setMode(next.settings.mode || 'song');
+    $('optDeviceName').value = next.settings.device_name || 'Miraa助手';
+  }
+
+  // Manual list
+  const manBox = $('manualList');
+  manBox.innerHTML = '';
+  if (!next.manual.length) {
+    manBox.innerHTML = '<div class="list-empty">还没有手动添加的素材</div>';
+  } else {
+    next.manual.forEach((entry, idx) => {
+      const row = document.createElement('div');
+      row.className = 'list-item' + (selectedManualIdx === idx ? ' selected' : '');
+      row.onclick = () => {
+        selectedManualIdx = idx;
+        $('manVideo').value = entry.video || '';
+        $('manJapanese').value = entry.japanese || '';
+        $('manChinese').value = entry.chinese || '';
+        $('manTitle').value = entry.title || '';
+        $('manSyncCn').checked = entry.sync_chinese !== false;
+        renderState(state);
+      };
+      const main = document.createElement('div');
+      main.className = 'list-main';
+      main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
+      main.querySelector('.list-title').textContent = entry.title || entry.video;
+      main.querySelector('.list-sub').textContent = `${entry.japanese}${entry.chinese ? ' + ' + entry.chinese : ''}`;
+      row.append(main);
+      manBox.append(row);
+    });
+  }
+
+  // Logs
+  const logBox = $('logBox');
+  const atBottom = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 16;
+  logBox.textContent = (next.logs || []).join('\n') || '暂无运行日志';
+  if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+
+  // Live installer sync & async runtime dependency failure surface
+  if (next.installer) renderInstallerProgress(next.installer);
+  if (next.last_dep_error) {
+    const key = next.last_dep_error.component + ':' + next.last_dep_error.message;
+    if (key !== shownDepErrKey) {
+      shownDepErrKey = key;
+      showDepErrorModal(next.last_dep_error);
+    }
+  }
+}
+
+function renderInstallerProgress(inst) {
+  const show = inst.active || inst.error || (inst.progress > 0 && inst.message && inst.message !== '空闲');
+  $('installerProgressBox').style.display = show ? '' : 'none';
+  $('wizInstallProgress').style.display = show ? '' : 'none';
+  if (!show) return;
+  const pctText = Number.isFinite(inst.progress) ? `总进度 ${Math.round(inst.progress)}%` : '';
+  const sub = [
+    pctText,
+    inst.mirror_name ? `当前源：${inst.mirror_name}` : '',
+    inst.speed_mb ? `速度：${inst.speed_mb} MB/s` : '',
+    inst.error ? `错误：${inst.error}` : '',
+  ].filter(Boolean).join(' · ');
+  $('installerMsg').textContent = inst.message;
+  $('installerBar').style.width = `${inst.progress || 0}%`;
+  $('installerSub').textContent = sub;
+  $('cancelInstallBtn').disabled = !inst.active;
+
+  $('wizInstallMsg').textContent = inst.message;
+  $('wizInstallBar').style.width = `${inst.progress || 0}%`;
+  $('wizInstallSub').textContent = sub;
+  $('wizCancelInstallBtn').disabled = !inst.active;
+}
+
+function renderInitStatus(data) {
+  if (!data) return;
+  initStatus = data;
+  const comps = data.components || [];
+  const missing = data.summary?.missing_required || [];
+  const missingShare = data.summary?.missing_share || [];
+  const readyShare = !!data.summary?.ready_for_share;
+
+  // Mirror dropdowns
+  ['initMirrorSelect', 'wizMirrorSelect'].forEach(selId => {
+    const sel = $(selId);
+    const cur = sel.value || data.active_mirror || 'auto_cn';
+    sel.innerHTML = '';
+    (data.mirror_profiles || []).forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label;
+      sel.append(opt);
+    });
+    sel.value = cur;
+  });
+
+  if (document.activeElement !== $('customFfmpegInput')) {
+    $('customFfmpegInput').value = data.custom_ffmpeg || '';
+  }
+  if (document.activeElement !== $('wizFfmpegInput')) {
+    $('wizFfmpegInput').value = data.custom_ffmpeg || '';
+  }
+
+  $('initSummaryBadge').className = 'badge ' + (missing.length ? 'warn' : 'ok');
+  $('initSummaryBadge').textContent = missing.length
+    ? (readyShare ? `投送就绪 · 缺 ${missing.length} 项字幕组件` : `缺少 ${missing.length} 项组件`)
+    : '所需组件均已就绪';
+  $('initSummaryText').textContent = missing.length
+    ? (readyShare
+      ? '“局域网投送”所需基础组件已全部就绪；如果需要“字幕处理”，再按需安装下方缺失组件'
+      : '请按需安装下方缺失组件；如果只投送已有视频，点“仅装投送必需项”即可')
+    : '字幕处理和手机投送所需的组件都已齐全';
+  $('installShareMissingBtn').disabled = !missingShare.length || data.installer?.active;
+  $('installAllMissingBtn').disabled = !missing.length || data.installer?.active;
+  $('wizInstallShareBtn').disabled = !missingShare.length || data.installer?.active;
+  $('wizInstallAllBtn').disabled = !missing.length || data.installer?.active;
+  const shouldExpand = initDetailsUserPref !== null
+    ? initDetailsUserPref
+    : missing.length > 0;
+  setInitDetailsExpanded(shouldExpand);
+
+  // Render Advanced -> Dependency cards
+  const box = $('depList');
+  box.innerHTML = '';
+  comps.forEach(c => {
+    const el = document.createElement('div');
+    el.className = 'dep-item';
+    const sizeText = c.size_mb ? ` · 约 ${c.size_mb >= 1000 ? (c.size_mb / 1024).toFixed(2) + ' GB' : c.size_mb + ' MB'}` : '';
+    el.innerHTML = `
+      <div class="dep-head">
+        <span class="dep-title"></span>
+        <span class="badge">${c.required_level}${sizeText}</span>
+        <span class="badge ${c.ok ? 'ok' : 'warn'}" style="margin-left:auto">${c.status_text}</span>
+      </div>
+      <div class="dep-meta"></div>
+      <div class="dep-meta"></div>
+      <div class="btn-row"></div>
+    `;
+    const metas = el.querySelectorAll('.dep-meta');
+    el.querySelector('.dep-title').textContent = c.name;
+    metas[0].textContent = `用途：${c.affected_features}`;
+    metas[1].textContent = `状态：${c.detail}（${c.source} · ${c.path}）`;
+    const actions = el.querySelector('.btn-row');
+    if (c.can_reinstall) {
+      const btn = document.createElement('button');
+      btn.className = 'btn sm ' + (c.ok ? '' : 'primary');
+      btn.textContent = c.ok ? '重新安装 / 修复' : '从国内源下载安装';
+      btn.disabled = !!data.installer?.active;
+      btn.onclick = () => triggerInstall(c.id, c.ok, $('initMirrorSelect').value);
+      actions.append(btn);
+    }
+    if (c.can_import_local) {
+      const imp = document.createElement('button');
+      imp.className = 'btn sm';
+      imp.textContent = c.id === 'whisper_model' ? '导入本地模型文件夹…' : '导入本地 .th 文件…';
+      imp.onclick = () => triggerImportModel(c.id);
+      actions.append(imp);
+    }
+    box.append(el);
+  });
+
+  // Render Wizard Step 1 summary & Step 2 FFmpeg & Step 3 install list
+  const wizSum = $('wizardDepSummary');
+  wizSum.innerHTML = '';
+  comps.forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'dep-item';
+    row.innerHTML = `<div class="dep-head"><span class="dep-title"></span><span class="badge">${c.required_level}</span><span class="badge ${c.ok ? 'ok' : 'warn'}" style="margin-left:auto">${c.status_text}</span></div><div class="dep-meta"></div>`;
+    row.querySelector('.dep-title').textContent = c.name;
+    row.querySelector('.dep-meta').textContent = c.detail;
+    wizSum.append(row);
+  });
+
+  const ff = comps.find(c => c.id === 'ffmpeg');
+  if (ff) {
+    $('wizFfmpegStatus').textContent = `${ff.status_text}（${ff.source}）`;
+    $('wizFfmpegDetail').textContent = `${ff.detail} · 路径：${ff.path}`;
+  }
+
+  const wizList = $('wizInstallList');
+  wizList.innerHTML = '';
+  comps.filter(c => c.can_reinstall).forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'dep-item';
+    row.innerHTML = `<div class="dep-head"><span class="dep-title"></span><span class="badge ${c.ok ? 'ok' : 'warn'}" style="margin-left:auto">${c.status_text}</span></div><div class="dep-meta"></div><div class="btn-row"></div>`;
+    row.querySelector('.dep-title').textContent = c.name;
+    row.querySelector('.dep-meta').textContent = `${c.affected_features} · ${c.detail}`;
+    const btn = document.createElement('button');
+    btn.className = 'btn sm ' + (c.ok ? '' : 'primary');
+    btn.textContent = c.ok ? '重新安装' : '下载安装';
+    btn.disabled = !!data.installer?.active;
+    btn.onclick = () => triggerInstall(c.id, c.ok, $('wizMirrorSelect').value);
+    row.querySelector('.btn-row').append(btn);
+    if (c.can_import_local) {
+      const imp = document.createElement('button');
+      imp.className = 'btn sm';
+      imp.textContent = '导入本地文件…';
+      imp.onclick = () => triggerImportModel(c.id);
+      row.querySelector('.btn-row').append(imp);
+    }
+    wizList.append(row);
+  });
+
+  if (data.installer) renderInstallerProgress(data.installer);
+}
+
+async function loadInitStatus(autoWizard = false, forceProbe = false) {
+  try {
+    const data = await api(forceProbe ? '/api/init/status?refresh=1' : '/api/init/status');
+    renderInitStatus(data);
+    if (autoWizard && !wizardCheckedOnBoot) {
+      wizardCheckedOnBoot = true;
+      if (data.should_open_wizard) openWizard(1);
+    }
+  } catch (e) { showToast('依赖检测失败：' + e.message, true); }
+}
+
+function setWizardStep(step) {
+  wizardStep = Math.max(1, Math.min(3, step));
+  [1, 2, 3].forEach(n => $('wizardStep' + n).style.display = n === wizardStep ? '' : 'none');
+  document.querySelectorAll('.wizard-step-pill').forEach(el => {
+    el.classList.toggle('active', Number(el.dataset.wstep) === wizardStep);
+  });
+  $('wizardPrevBtn').style.display = wizardStep > 1 ? '' : 'none';
+  $('wizardNextBtn').style.display = wizardStep < 3 ? '' : 'none';
+  $('wizardFinishBtn').style.display = wizardStep === 3 ? '' : 'none';
+}
+
+function openWizard(step = 1) {
+  setWizardStep(step);
+  $('initWizardModal').classList.add('show');
+  loadInitStatus(false);
+}
+
+async function closeWizard(markDone = true) {
+  $('initWizardModal').classList.remove('show');
+  if (markDone) {
+    try { renderInitStatus(await api('/api/init/complete', { mirror_profile: $('wizMirrorSelect').value || 'auto_cn' })); }
+    catch {}
+  }
+}
+
+async function triggerInstall(target, force = false, mirror = 'auto_cn') {
+  try {
+    const res = await api('/api/init/install', { target, force, mirror_profile: mirror });
+    if (res.init_status) renderInitStatus(res.init_status);
+    showToast('已开始后台下载/安装…');
+  } catch (e) { showToast(e.message, true); }
+}
+
+async function triggerImportModel(comp) {
+  try {
+    const pick = comp === 'whisper_model'
+      ? await api('/api/dialog/folder', {})
+      : await api('/api/dialog/file', { filter: 'pth' });
+    if (!pick.path) return;
+    const res = await api('/api/init/import-model', { component: comp, path: pick.path });
+    renderInitStatus(res.init_status);
+    showToast('本地模型导入成功！');
+  } catch (e) { showToast(e.message, true); }
+}
+
+async function applyFfmpegPath(pathVal) {
+  try {
+    const res = await api('/api/init/ffmpeg-test', { path: pathVal });
+    renderInitStatus(res.init_status);
+    if (res.test_result?.cleared) showToast('已恢复默认/自动发现 FFmpeg');
+    else showToast(`FFmpeg 验证通过：${res.test_result?.active?.version || ''}`);
+  } catch (e) { showToast(e.message, true); }
+}
+
+// Event bindings
+document.querySelectorAll('.nav-btn').forEach(btn => btn.onclick = () => switchPage(btn.dataset.page));
+document.querySelectorAll('.theme-btn').forEach(btn => btn.onclick = () => applyTheme(btn.dataset.themeVal));
+document.querySelectorAll('#layoutSeg .seg-opt').forEach(btn => btn.onclick = () => { if (!state?.processing) setLayout(btn.dataset.layout); });
+document.querySelectorAll('#modeSeg .seg-opt').forEach(btn => btn.onclick = () => { settingsDirty = true; setMode(btn.dataset.mode); });
+['optCopyVideo', 'optAddress', 'optDeviceName'].forEach(id => {
+  $(id).addEventListener('change', () => { settingsDirty = true; });
+  $(id).addEventListener('input', () => { settingsDirty = true; });
+});
+
+document.querySelectorAll('[data-pick]').forEach(btn => {
+  btn.onclick = async () => {
+    try {
+      const res = await api('/api/dialog/file', { filter: btn.dataset.filter });
+      if (res.path) $(btn.dataset.pick).value = res.path;
+    } catch (e) { showToast(e.message, true); }
+  };
+});
+
+// Prevent browser from opening dropped files outside target areas
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+const MEDIA_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4a', '.mp3', '.wav', '.flac']);
+const SUB_EXTS = new Set(['.lrc', '.srt']);
+
+function fileExt(name) {
+  const dot = name.lastIndexOf('.');
+  return dot >= 0 ? name.slice(dot).toLowerCase() : '';
+}
+
+function isChineseSubName(name) {
+  return /(^|[._\-\s\[(])(cn|zh|chs|cht|zh-cn|zh-tw|sc|tc)([._\-\s\])]|$)|中文|简体|繁体/i.test(name);
+}
+
+function uploadFileStream(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/upload-stream?name=${encodeURIComponent(file.name)}`);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Miraa-Token', MIRAA_TOKEN);
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable && onProgress) {
+        onProgress(Math.round((e.loaded / e.total) * 100));
+      }
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.error || '载入文件失败'));
+      } catch {
+        reject(new Error('服务器返回异常'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('上传连接失败'));
+    xhr.send(file);
+  });
+}
+
+async function storeDroppedFile(file, inputEl) {
+  showToast(`正在载入：${file.name}…`);
+  const res = await uploadFileStream(file, pct => {
+    if (file.size > 4 * 1024 * 1024) showToast(`正在载入 ${file.name}（${pct}%）`);
+  });
+  inputEl.value = res.path;
+  return res.path;
+}
+
+// Per-row precise drag & drop
+document.querySelectorAll('[data-drop-target]').forEach(row => {
+  const targetId = row.dataset.dropTarget;
+  let dragDepth = 0;
+  row.addEventListener('dragenter', e => {
+    e.preventDefault();
+    dragDepth++;
+    row.classList.add('drop-active');
+  });
+  row.addEventListener('dragover', e => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  row.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) row.classList.remove('drop-active');
+  });
+  row.addEventListener('drop', async e => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = 0;
+    row.classList.remove('drop-active');
+    row.closest('.card')?.classList.remove('drop-active');
+    if (targetId.startsWith('in') && state?.processing) {
+      return showToast('正在处理任务，暂不能替换输入文件', true);
+    }
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    try {
+      await storeDroppedFile(file, $(targetId));
+      showToast(`已载入：${file.name}`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+});
+
+// Smart single-group drop on processing input card
+{
+  const card = $('processInputCard');
+  let depth = 0;
+  card.addEventListener('dragenter', e => { e.preventDefault(); depth++; card.classList.add('drop-active'); });
+  card.addEventListener('dragover', e => e.preventDefault());
+  card.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) card.classList.remove('drop-active'); });
+  card.addEventListener('drop', async e => {
+    e.preventDefault();
+    depth = 0;
+    card.classList.remove('drop-active');
+    if (state?.processing) return showToast('正在处理任务，暂不能替换输入文件', true);
+    const files = [...(e.dataTransfer?.files || [])];
+    if (!files.length) return;
+    const media = files.filter(f => MEDIA_EXTS.has(fileExt(f.name)));
+    const subs = files.filter(f => SUB_EXTS.has(fileExt(f.name)));
+    const unknown = files.filter(f => !MEDIA_EXTS.has(fileExt(f.name)) && !SUB_EXTS.has(fileExt(f.name)));
+    if (media.length > 1) {
+      return showToast(`一次只能载入 1 组素材（检测到 ${media.length} 个音视频），请分批拖入并加入批量队列`, true);
+    }
+    if (subs.length > 2) {
+      return showToast(`每组素材最多 2 个字幕文件（检测到 ${subs.length} 个），请仅拖入同一组视频与字幕`, true);
+    }
+    const loaded = [];
+    try {
+      if (media.length) {
+        await storeDroppedFile(media[0], $('inVideo'));
+        loaded.push(media[0].name);
+      }
+      if (subs.length === 2) {
+        setLayout('separate');
+        let cnFile = subs.find(f => isChineseSubName(f.name));
+        let jpFile = subs.find(f => f !== cnFile);
+        if (!cnFile) {
+          jpFile = subs[0];
+          cnFile = subs[1];
+        }
+        if (jpFile) { await storeDroppedFile(jpFile, $('inJapanese')); loaded.push(jpFile.name); }
+        if (cnFile) { await storeDroppedFile(cnFile, $('inChinese')); loaded.push(cnFile.name); }
+      } else if (subs.length === 1) {
+        const sub = subs[0];
+        if (currentLayout === 'bilingual') {
+          await storeDroppedFile(sub, $('inSubtitle'));
+        } else if (isChineseSubName(sub.name) || ($('inJapanese').value.trim() && !$('inChinese').value.trim())) {
+          await storeDroppedFile(sub, $('inChinese'));
+        } else {
+          await storeDroppedFile(sub, $('inJapanese'));
+        }
+        loaded.push(sub.name);
+      }
+      if (loaded.length) {
+        const extra = unknown.length ? `（已忽略不支持的文件：${unknown.map(f => f.name).join('、')}）` : '';
+        showToast(`已自动识别载入：${loaded.join('、')}${extra}`);
+      } else if (unknown.length) {
+        showToast('未识别为音视频或 LRC/SRT 字幕，请拖入到对应输入框', true);
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+}
+
+// Smart single-group drop on manual transfer card
+{
+  const card = $('manualInputCard');
+  let depth = 0;
+  card.addEventListener('dragenter', e => { e.preventDefault(); depth++; card.classList.add('drop-active'); });
+  card.addEventListener('dragover', e => e.preventDefault());
+  card.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) card.classList.remove('drop-active'); });
+  card.addEventListener('drop', async e => {
+    e.preventDefault();
+    depth = 0;
+    card.classList.remove('drop-active');
+    const files = [...(e.dataTransfer?.files || [])];
+    if (!files.length) return;
+    const media = files.filter(f => MEDIA_EXTS.has(fileExt(f.name)));
+    const jsons = files.filter(f => fileExt(f.name) === '.json');
+    const srts = files.filter(f => fileExt(f.name) === '.srt');
+    const unknown = files.filter(f => {
+      const ext = fileExt(f.name);
+      return !MEDIA_EXTS.has(ext) && ext !== '.json' && ext !== '.srt';
+    });
+    if (media.length > 1 || jsons.length > 1 || srts.length > 1) {
+      return showToast('手动投送每次只能拖入 1 组素材（至多 1 个音视频、1 个 JSON、1 个中文 SRT）', true);
+    }
+    const loaded = [];
+    try {
+      if (media.length) { await storeDroppedFile(media[0], $('manVideo')); loaded.push(media[0].name); }
+      if (jsons.length) { await storeDroppedFile(jsons[0], $('manJapanese')); loaded.push(jsons[0].name); }
+      if (srts.length) { await storeDroppedFile(srts[0], $('manChinese')); loaded.push(srts[0].name); }
+      if (loaded.length) {
+        const extra = unknown.length ? `（已忽略不支持的文件：${unknown.map(f => f.name).join('、')}）` : '';
+        showToast(`已自动识别载入：${loaded.join('、')}${extra}`);
+      } else {
+        showToast('请拖入视频/音频、逐词 JSON 或中文 SRT', true);
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+}
+
+function draftJob() {
+  return {
+    video: $('inVideo').value,
+    layout: currentLayout,
+    subtitle: $('inSubtitle').value,
+    japanese: $('inJapanese').value,
+    chinese: $('inChinese').value,
+  };
+}
+
+$('addJobBtn').onclick = async () => {
+  try {
+    renderState(await api('/api/jobs/add', draftJob()));
+    showToast('已加入批量队列');
+  } catch (e) { showToast(e.message, true); }
+};
+
+$('removeJobBtn').onclick = async () => {
+  if (!selectedJobs.size) return;
+  try {
+    renderState(await api('/api/jobs/remove', { ids: [...selectedJobs] }));
+    selectedJobs.clear();
+  } catch (e) { showToast(e.message, true); }
+};
+
+$('clearInputBtn').onclick = () => {
+  ['inVideo', 'inSubtitle', 'inJapanese', 'inChinese'].forEach(id => $(id).value = '');
+};
+
+$('startProcessBtn').onclick = async () => {
+  try {
+    const next = await api('/api/processing/start', { draft: draftJob(), settings: collectSettings() });
+    settingsDirty = false;
+    renderState(next);
+  } catch (e) {
+    if (e.missing_dependency) showDepErrorModal(e.missing_dependency);
+    else showToast(e.message, true);
+  }
+};
+
+$('cancelProcessBtn').onclick = async () => {
+  try { renderState(await api('/api/processing/cancel', {})); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('openOutputBtn').onclick = async () => {
+  try { await api('/api/open-folder', { path: state?.output_root || '' }); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('chooseLibBtn').onclick = async () => {
+  try {
+    const res = await api('/api/dialog/folder', {});
+    if (res.path) renderState(await api('/api/library/root', { root: res.path }));
+  } catch (e) { showToast(e.message, true); }
+};
+
+$('useOutputBtn').onclick = async () => {
+  try { renderState(await api('/api/library/root', { root: '' })); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('refreshLibBtn').onclick = async () => {
+  try { renderState(await api('/api/library/refresh', {})); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('selectAllLibBtn').onclick = async () => {
+  try { renderState(await api('/api/library/check', { action: 'all' })); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('clearSelLibBtn').onclick = async () => {
+  try { renderState(await api('/api/library/check', { action: 'clear' })); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('sendCheckedBtn').onclick = async () => {
+  try {
+    const next = await api('/api/share/start', { source: 'library', settings: collectSettings() });
+    settingsDirty = false;
+    renderState(next);
+  } catch (e) {
+    if (e.missing_dependency) showDepErrorModal(e.missing_dependency);
+    else showToast(e.message, true);
+  }
+};
+
+$('stopShareBtn').onclick = async () => {
+  try { renderState(await api('/api/share/stop', {})); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('openSelectedResultBtn').onclick = async () => {
+  const item = state?.library_items?.find(i => i.id === focusedLibraryId)
+    || state?.library_items?.find(i => (state.checked || []).includes(i.id));
+  if (!item) return showToast('请先在列表中点击一个结果', true);
+  try { await api('/api/open-folder', { path: item.directory }); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('optAddress').addEventListener('change', async () => {
+  settingsDirty = true;
+  try {
+    renderState(await api('/api/network/refresh', { address: $('optAddress').value }));
+  } catch {}
+});
+
+$('refreshNetBtn').onclick = async () => {
+  try {
+    renderState(await api('/api/network/refresh', { address: $('optAddress').value }));
+    showToast('网络列表已刷新');
+  } catch (e) { showToast(e.message, true); }
+};
+
+let saveBadgeTimer = null;
+$('saveSettingsBtn').onclick = async () => {
+  try {
+    const next = await api('/api/settings/save', collectSettings());
+    settingsDirty = false;
+    renderState(next);
+    const btn = $('saveSettingsBtn');
+    const lbl = $('saveSettingsLabel');
+    btn.classList.add('saved');
+    lbl.textContent = '保存成功';
+    clearTimeout(saveBadgeTimer);
+    saveBadgeTimer = setTimeout(() => {
+      btn.classList.remove('saved');
+      lbl.textContent = '保存设置';
+    }, 2000);
+    showToast('保存成功');
+  } catch (e) { showToast(e.message, true); }
+};
+
+function manualPayload() {
+  return {
+    title: $('manTitle').value,
+    video: $('manVideo').value,
+    japanese: $('manJapanese').value,
+    chinese: $('manChinese').value,
+    sync_chinese: $('manSyncCn').checked,
+  };
+}
+
+$('manAddBtn').onclick = async () => {
+  try { renderState(await api('/api/manual/update', { action: 'add', entry: manualPayload() })); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('manUpdateBtn').onclick = async () => {
+  if (selectedManualIdx < 0) return showToast('请先在下方列表选中一条手动记录', true);
+  try { renderState(await api('/api/manual/update', { action: 'update', index: selectedManualIdx, entry: manualPayload() })); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('manRemoveBtn').onclick = async () => {
+  if (selectedManualIdx < 0) return showToast('请先在下方列表选中一条手动记录', true);
+  try {
+    const next = await api('/api/manual/update', { action: 'remove', indices: [selectedManualIdx] });
+    selectedManualIdx = -1;
+    renderState(next);
+  } catch (e) { showToast(e.message, true); }
+};
+
+$('manImportBtn').onclick = async () => {
+  try {
+    const res = await api('/api/dialog/files', { filter: 'report' });
+    if (!res.paths?.length) return;
+    const next = await api('/api/manual/update', { action: 'import_reports', paths: res.paths });
+    renderState(next);
+    if (next.warnings?.length) showToast('部分未导入：' + next.warnings.join('；'), true);
+    else showToast('已导入旧处理报告');
+  } catch (e) { showToast(e.message, true); }
+};
+
+$('manualSendBtn').onclick = async () => {
+  try {
+    const next = await api('/api/share/start', { source: 'manual', settings: collectSettings() });
+    settingsDirty = false;
+    renderState(next);
+  } catch (e) {
+    if (e.missing_dependency) showDepErrorModal(e.missing_dependency);
+    else showToast(e.message, true);
+  }
+};
+
+// Initialization & dependency UI bindings
+$('toggleInitDetailsBtn').onclick = () => {
+  const expanded = $('initCard').classList.contains('collapsed');
+  initDetailsUserPref = expanded;
+  setInitDetailsExpanded(expanded);
+};
+$('recheckDepsBtn').onclick = () => loadInitStatus(false, true).then(() => showToast('依赖状态已刷新'));
+$('openWizardBtn').onclick = () => openWizard(1);
+$('installShareMissingBtn').onclick = () => triggerInstall('share_missing', false, $('initMirrorSelect').value);
+$('installAllMissingBtn').onclick = () => triggerInstall('all_missing', false, $('initMirrorSelect').value);
+$('wizInstallShareBtn').onclick = () => triggerInstall('share_missing', false, $('wizMirrorSelect').value);
+$('wizInstallAllBtn').onclick = () => triggerInstall('all_missing', false, $('wizMirrorSelect').value);
+$('cancelInstallBtn').onclick = () => api('/api/init/cancel', {}).catch(() => {});
+$('wizCancelInstallBtn').onclick = () => api('/api/init/cancel', {}).catch(() => {});
+$('pickFfmpegBtn').onclick = async () => {
+  try {
+    const res = await api('/api/dialog/folder', {});
+    if (res.path) $('customFfmpegInput').value = res.path;
+  } catch (e) { showToast(e.message, true); }
+};
+$('testFfmpegBtn').onclick = () => applyFfmpegPath($('customFfmpegInput').value);
+$('resetFfmpegBtn').onclick = () => applyFfmpegPath('');
+
+$('wizardPrevBtn').onclick = () => setWizardStep(wizardStep - 1);
+$('wizardNextBtn').onclick = () => setWizardStep(wizardStep + 1);
+$('wizardFinishBtn').onclick = () => closeWizard(true);
+$('wizardSkipFootBtn').onclick = () => closeWizard(true);
+$('wizPickFfmpegDirBtn').onclick = async () => {
+  try {
+    const res = await api('/api/dialog/folder', {});
+    if (res.path) $('wizFfmpegInput').value = res.path;
+  } catch (e) { showToast(e.message, true); }
+};
+$('wizTestFfmpegBtn').onclick = () => applyFfmpegPath($('wizFfmpegInput').value);
+$('wizAutoFfmpegBtn').onclick = () => applyFfmpegPath('');
+$('wizDownloadFfmpegBtn').onclick = () => {
+  setWizardStep(3);
+  triggerInstall('ffmpeg', false, $('wizMirrorSelect').value);
+};
+$('depErrCloseBtn').onclick = () => $('depErrorModal').classList.remove('show');
+$('depErrFixBtn').onclick = () => {
+  $('depErrorModal').classList.remove('show');
+  openWizard(3);
+};
+
+$('manualStopBtn').onclick = async () => {
+  try { renderState(await api('/api/share/stop', {})); }
+  catch (e) { showToast(e.message, true); }
+};
+
+$('shutdownBtn').onclick = async () => {
+  try {
+    await api('/api/shutdown', {});
+    document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:var(--muted);font-size:15px">Miraa助手已安全退出，可关闭此标签页。</div>';
+  } catch (e) { showToast(e.message, true); }
+};
+
+// Init
+applyTheme(localStorage.getItem('miraa_theme') || 'auto');
+api('/api/state').then(s => { renderState(s); loadInitStatus(true); }).catch(e => showToast('无法连接本地服务：' + e.message, true));
+let wasInstalling = false;
+setInterval(() => {
+  api('/api/state').then(s => {
+    renderState(s);
+    const active = !!s.installer?.active;
+    if (wasInstalling && !active) loadInitStatus(false, true);
+    wasInstalling = active;
+  }).catch(() => {});
+}, 1000);
+setInterval(() => {
+  if (currentPage === 'transfer') api('/api/library/refresh', {}).then(renderState).catch(() => {});
+}, 5000);
+</script>
+</body>
+</html>

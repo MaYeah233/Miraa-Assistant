@@ -1,0 +1,32 @@
+# Auto-bootstrapped runtime & dependencies (downloaded on first run)
+runtime/
+bin/
+models/
+
+# Runtime generated data & caches
+settings.json
+cache/
+logs/
+output/
+advanced_queue.json
+
+# Python bytecode, temp & partial download files
+__pycache__/
+*.pyc
+*.pyo
+*.tmp
+*.part
+*.part.meta
+*.bak
+*.log
+
+# Virtual environments
+.venv/
+venv/
+
+# OS & editor files
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
