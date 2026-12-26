@@ -87,3 +87,20 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(cues[0]['start'], 0)
         word = result[0]['words'][0]
         self.assertEqual((word['word'], word['start'], word['end']), ('水', 3456, 3456.65))
+
+    def test_alignment_loads_only_the_local_faster_whisper_cpu_model(self):
+        self.engine.models = self.root
+        self.engine.whisper = None
+        model = self.root / 'faster_whisper' / 'medium'
+        model.mkdir(parents=True)
+        (model / 'model.bin').touch()
+        stable = Mock()
+        with patch.dict(sys.modules, {'stable_whisper': stable}):
+            self.engine.align([], [], 'job')
+            self.engine.align([], [], 'job')
+        stable.load_faster_whisper.assert_called_once()
+        args, kwargs = stable.load_faster_whisper.call_args
+        self.assertEqual(args[0], str(model))
+        self.assertEqual((kwargs['device'], kwargs['compute_type']), ('cpu', 'int8'))
+        self.assertTrue(kwargs['local_files_only'])
+        stable.load_model.assert_not_called()

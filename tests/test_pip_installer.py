@@ -1,4 +1,4 @@
-"""Simulate slow and stalled pip processes without external networks or real waits."""
+"""Exercise installer output and simulate slow transfers without using the network."""
 import os
 from pathlib import Path
 import sys
@@ -7,6 +7,54 @@ import unittest
 from unittest.mock import Mock, patch
 
 import dependency_manager as deps
+
+
+class PipOutput(unittest.TestCase):
+    def test_real_child_stdout_and_stderr_are_visible_before_exit(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        installer = deps.DependencyInstaller(lambda: {})
+        signal = root / 'received'
+        # A buffered stdout would only be flushed on exit and the child would time out.
+        script = """
+import pathlib, sys, time
+print('Collecting 日语')
+print('WARNING: 测试', file=sys.stderr)
+deadline = time.monotonic() + 5
+while not pathlib.Path(sys.argv[1]).exists():
+    if time.monotonic() > deadline:
+        sys.exit(1)
+    time.sleep(.02)
+print('Successfully installed sample-1')
+"""
+        original = installer._log
+
+        def observe(line):
+            original(line)
+            if installer.get_state()['logs'] == ['Collecting 日语', 'WARNING: 测试']:
+                signal.touch()
+
+        with patch.object(installer, '_log', side_effect=observe):
+            code = installer._run_pip_command([sys.executable, '-c', script, str(signal)], root / 'pip.log')
+        self.assertEqual(code, 0, installer.logs)
+        self.assertEqual(installer.get_state()['logs'][-1], 'Successfully installed sample-1')
+
+    def test_only_recent_bounded_redacted_lines_are_published(self):
+        installer = deps.DependencyInstaller(lambda: {})
+        progress = deps._PipProgress(installer)
+        for i in range(250):
+            progress.line(f'Collecting item{i}', i)
+        progress.line('WARNING: ' + 'a' * 10000, 251)
+        progress.line('Authorization: Bearer private-value', 252)
+        progress.line('Retrying /simple/pkg?token=private-value', 253)
+        progress.line('Downloading https://user:password@example.invalid/private-value/certifi.whl?sig=private-value', 254)
+        state = installer.get_state()
+        self.assertEqual(len(state['logs']), 60)
+        self.assertIn('item249', str(state['logs']))
+        self.assertNotIn('item0', str(state['logs']))
+        self.assertLessEqual(max(map(len, state['logs'])), 600)
+        self.assertNotIn('user:password', str(state))
+        self.assertNotIn('private-value', str(state))
+        self.assertIn('certifi.whl', state['message'])
 
 
 class PipWatchdog(unittest.TestCase):
@@ -75,6 +123,44 @@ class PipWatchdog(unittest.TestCase):
         self.assertEqual(os.environ.get('TEMP'), original)
         self.assertFalse(Path(self.popen.call_args.kwargs['env']['TEMP']).exists())
 
+    def test_old_pip_last_wheel_does_not_override_installation_or_success(self):
+        snapshots = {}
+
+        def tick(now):
+            snapshots[now] = self.installer.get_state()
+            if now == 200:
+                self.append(b'Downloading certifi.whl (160 kB)\r\n')
+            elif now == 400:
+                self.append(b'Installing collected packages: requests, certifi\r\n')
+            elif now == 600:
+                self.append(b'Successfully installed requests-2 certifi-1\r\n')
+            else:
+                self.proc.poll.return_value = 0
+            if now >= 400:
+                folder = Path(self.popen.call_args.kwargs['env']['TEMP']) / 'pip-unpack-final'
+                folder.mkdir(exist_ok=True)
+                with (folder / 'certifi.whl').open('ab') as stream:
+                    stream.write(b'x')
+
+        self.assertEqual(self.run_child(tick), 0)
+        self.assertIn('certifi.whl', snapshots[400]['message'])
+        self.assertIn('正在安装 2', snapshots[600]['message'])
+        self.assertIn('安装成功', snapshots[800]['message'])
+        self.assertEqual(snapshots[600]['speed_mb'], 0)
+        self.assertTrue(any(line.startswith('Installing collected packages:') for line in snapshots[600]['logs']))
+
+    def test_counters_stop_at_completion_and_do_not_flood_logs(self):
+        progress = deps._PipProgress(self.installer)
+        progress.line('Downloading certifi.whl', 0)
+        progress.line('Progress 200 of None', 1)
+        progress.line('Progress 2048 of 2048', 2)
+        self.assertIn('下载完成', self.installer.message)
+        self.assertEqual(self.installer.speed_mb, 0)
+        progress.line('Building wheel for sample (pyproject.toml): started', 3)
+        progress.line('Progress 2048 of 2048', 4)
+        self.assertIn('构建', self.installer.message)
+        self.assertEqual(len(self.installer.logs), 2)
+
     def test_unchanged_counter_does_not_mask_stall(self):
         with self.assertRaisesRegex(deps.PipIdleTimeout, '600'):
             self.run_child(lambda now: self.append(b'Progress 1024 of 2048\n'))
@@ -125,12 +211,28 @@ class PipMirrors(unittest.TestCase):
             self.assertIn(url, argv)
             self.assertIn(deps.MODULE_TO_PACKAGE['torch'], argv)
             self.assertIn('raw', argv)
+            self.assertIn('-u', argv)
+            self.assertEqual(argv[argv.index('-X') + 1], 'utf8')
             self.assertNotIn('--dry-run', argv)
             self.assertNotIn('--quiet', argv)
             self.assertNotIn('--no-cache-dir', argv)
         self.assertEqual(self.installer.get_state()['progress'], 50)
         self.probe.assert_called_once()
         self.assertIn('inactive', str(self.installer.logs))
+        self.assertIn('正在验证', str(self.installer.logs))
+        self.assertIn('通过导入验证', self.installer.message)
+
+    def test_error_tail_does_not_expose_index_credentials(self):
+        def fail(cmd, path):
+            path.write_text('ERROR: https://name:private@example.invalid/pypi?token=private', encoding='utf-8')
+            return 1
+
+        self.run.side_effect = fail
+        with self.assertRaises(RuntimeError) as failure:
+            self.install()
+        self.assertIn('example.invalid', str(failure.exception))
+        self.assertNotIn('private', str(failure.exception))
+        self.assertNotIn('private', str(self.installer.get_state()))
 
     def test_rejecting_progress_flag_only_retries_same_mirror_without_raw(self):
         def run(cmd, log):

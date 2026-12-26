@@ -1,5 +1,4 @@
-// One optional editor shared by the completed queue and the results list.
-// It lives outside the lists so polling never replaces an active input.
+// The listening page owns the player and its optional subtitle editor.
 const reviewEditor = (() => {
   const panel = $('reviewPanel');
   const el = name => $('rv' + name);
@@ -11,7 +10,7 @@ const reviewEditor = (() => {
   const ms = value => Math.round(value * 1000) / 1000;
   let doc, index = 0, wordIndex = 0, dirty = false, saving = false, openSeq = 0;
   let flags, reviewed, entries, undo = [];
-  let audio, clip, source, frame, request, dragging, playingButton;
+  let audio, gain, clip, source, frame, request, dragging, playingButton;
   const line = () => doc.lines[index];
   const current = () => line().words[wordIndex];
   const text = row => row.words.map(w => w.word).join('');
@@ -30,6 +29,11 @@ const reviewEditor = (() => {
   }
 
   function pause() {
+    media?.pause();
+    stopClip();
+  }
+
+  function stopClip() {
     if (source) {
       source.onended = null;
       source.stop();
@@ -42,6 +46,232 @@ const reviewEditor = (() => {
     el('Cursor').hidden = true;
     el('Stop').disabled = true;
   }
+
+  // Full-length playback uses the browser's media clock. Only the optional
+  // waveform editor requests decoded samples for a short piece of audio.
+  const clock = seconds => {
+    const t = Math.floor(seconds);
+    return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  };
+  const startOf = n => doc.lines[n].words[0].start;
+  const endOf = n => doc.lines[n].words.at(-1).end;
+  const seekBar = el('Seek');
+  let media, mediaFrame, activeWord, fallback, offset, scrubbing, resumeAfterSeek;
+  const position = () => offset + media.currentTime;
+  const speed = () => Number(el('Speed').value);
+  const loop = () => el('Loop').checked;
+
+  function lineAt(time) {
+    let lo = 0, hi = doc.lines.length;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (startOf(mid) <= time) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function mediaMessage(message = '') {
+    el('MediaState').hidden = !message;
+    el('MediaState').textContent = message;
+  }
+
+  function updateDuration() {
+    const total = !fallback && Number.isFinite(media.duration) ? media.duration : doc.duration;
+    seekBar.max = total || endOf(doc.lines.length - 1);
+    el('Duration').textContent = clock(+seekBar.max);
+  }
+
+  function showPosition(time) {
+    seekBar.value = time;
+    const stamp = clock(time);
+    if (el('Elapsed').textContent !== stamp) {
+      el('Elapsed').textContent = stamp;
+      seekBar.setAttribute('aria-valuetext', stamp);
+    }
+    const wi = line().words.findIndex(w => w.start <= time && time < w.end);
+    const word = wi < 0 ? null : entries[index].querySelector('.rv-ja').children[wi];
+    if (activeWord !== word) {
+      activeWord?.classList.remove('playing');
+      word?.classList.add('playing');
+      activeWord = word;
+    }
+  }
+
+  function syncPlayback() {
+    if (!media || scrubbing || media.seeking) return;
+    const time = position();
+    if (loop() && !media.paused && time >= endOf(index)) {
+      seek(startOf(index), true);
+      return;
+    }
+    if (!media.paused && !loop() && (time < startOf(index) ||
+        (index + 1 < entries.length && time >= startOf(index + 1)))) {
+      const n = lineAt(time);
+      if (index !== n) select(n, 0, true);
+    }
+    showPosition(time);
+  }
+
+  function showPlaying(playing) {
+    const btn = el('Play');
+    btn.classList.toggle('playing', playing);
+    btn.title = playing ? '暂停' : '播放';
+    btn.setAttribute('aria-label', btn.title);
+    cancelAnimationFrame(mediaFrame);
+    function tick() {
+      syncPlayback();
+      if (media && !media.paused) mediaFrame = requestAnimationFrame(tick);
+    }
+    if (playing) mediaFrame = requestAnimationFrame(tick);
+  }
+
+  function playMedia() {
+    stopClip();
+    const currentMedia = media;
+    currentMedia.play().catch(error => {
+      if (currentMedia !== media || error.name === 'AbortError' || media.error) return;
+      mediaMessage('无法开始播放，请再点一次播放按钮。');
+    });
+  }
+
+  // FFmpeg streams are not seekable. Restart decoding at the requested time
+  // and translate their zero-based timestamps back to the original timeline.
+  function seek(time, resume) {
+    if (fallback) {
+      offset = Math.min(time, Math.max(0, seekBar.max - .01));
+      media.src = doc.fallback_url + '&start=' + ms(offset);
+      media.playbackRate = speed();
+    } else {
+      media.currentTime = time;
+    }
+    showPosition(time);
+    if (resume) playMedia();
+  }
+
+  function togglePlayback() {
+    if (!media.paused) return pause();
+    if (!apply()) return;
+    if (loop() && (position() < startOf(index) || position() >= endOf(index))) {
+      seek(startOf(index), true);
+    } else if (media.ended) {
+      select(0);
+      seek(0, true);
+    } else playMedia();
+  }
+
+  function jump(n) {
+    if (n < 0 || n >= entries.length || !apply()) return;
+    select(n);
+    seek(startOf(n), el('Editor').hidden);
+  }
+
+  function volume() {
+    const muted = el('Mute').getAttribute('aria-pressed') === 'true';
+    const value = Number(el('Volume').value);
+    if (media) {
+      media.muted = muted;
+      media.volume = value;
+    }
+    if (gain) gain.gain.value = muted ? 0 : value;
+  }
+
+  function attachMedia() {
+    fallback = scrubbing = false;
+    offset = 0;
+    const player = media = document.createElement(doc.media_kind === 'video' ? 'video' : 'audio');
+    player.playsInline = true;
+    player.preload = 'metadata';
+    player.defaultPlaybackRate = player.playbackRate = speed();
+    player.setAttribute('aria-label', doc.title);
+    player.onclick = togglePlayback;
+    player.onloadedmetadata = () => {
+      updateDuration();
+      // Some browsers silently drop an unsupported video track and play the
+      // audio alone. Retry once, then collapse genuinely audio-only containers.
+      if (player.tagName === 'VIDEO' && !player.videoWidth) {
+        if (!fallback && doc.fallback_url) return useFallback();
+        player.hidden = true;
+      }
+    };
+    player.onplay = () => { stopClip(); showPlaying(true); };
+    player.onpause = () => showPlaying(false);
+    player.onplaying = player.oncanplay = () => mediaMessage();
+    player.ontimeupdate = syncPlayback;
+    player.onended = () => {
+      if (loop()) seek(startOf(index), true);
+    };
+    function useFallback() {
+      const resume = !player.paused || el('Play').classList.contains('playing');
+      fallback = true;
+      mediaMessage('正在切换到 FFmpeg 兼容播放…');
+      seek(position(), resume);
+    }
+    player.onerror = () => {
+      if (!fallback && doc.fallback_url) return useFallback();
+      showPlaying(false);
+      mediaMessage('无法播放，请检查素材文件和 FFmpeg。仍可查看字幕或打开校对。');
+    };
+    player.src = doc.media_url;
+    el('Media').replaceChildren(player);
+    volume();
+    updateDuration();
+    showPlaying(false);
+    mediaMessage();
+    showPosition(0);
+  }
+
+  function releaseMedia() {
+    if (!media) return;
+    showPlaying(false);
+    media.onloadedmetadata = media.onplay = media.onpause = media.onplaying = media.oncanplay =
+      media.ontimeupdate = media.onended = media.onerror = media.onclick = null;
+    media.removeAttribute('src');
+    media.load();
+    media.remove();
+    media = activeWord = null;
+  }
+
+  el('Play').onclick = togglePlayback;
+  el('Prev').onclick = () => jump(index - 1);
+  el('Next').onclick = () => jump(index + 1);
+  el('Volume').oninput = () => {
+    el('Mute').setAttribute('aria-pressed', el('Volume').valueAsNumber === 0);
+    volume();
+  };
+  el('Mute').onclick = () => {
+    const btn = el('Mute');
+    btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') !== 'true');
+    if (!el('Volume').valueAsNumber) el('Volume').value = 1;
+    volume();
+  };
+  el('Speed').onchange = () => {
+    stopClip();
+    media.defaultPlaybackRate = media.playbackRate = speed();
+  };
+  el('Loop').onchange = () => {
+    stopClip();
+    if (loop() && (position() < startOf(index) || position() >= endOf(index))) {
+      seek(startOf(index), !media.paused);
+    }
+  };
+  seekBar.oninput = () => {
+    if (!scrubbing) {
+      resumeAfterSeek = !media.paused;
+      scrubbing = true;
+      pause();
+    }
+    el('Elapsed').textContent = clock(seekBar.valueAsNumber);
+  };
+  seekBar.onchange = () => {
+    scrubbing = false;
+    if (!apply()) return showPosition(position());
+    let time = seekBar.valueAsNumber;
+    const n = lineAt(time);
+    if (loop() && (time < startOf(n) || time >= endOf(n))) time = startOf(n);
+    select(n);
+    seek(time, resumeAfterSeek);
+  };
 
   function drawWave() {
     if (!doc || !clip || panel.hidden) return;
@@ -86,7 +316,7 @@ const reviewEditor = (() => {
   }
 
   async function loadClip() {
-    pause();
+    stopClip();
     request?.abort();
     const active = request = new AbortController();
     clip = null;
@@ -138,13 +368,18 @@ const reviewEditor = (() => {
       }
       source = audio.createBufferSource();
       source.buffer = clip.buffer;
-      source.connect(audio.destination);
-      source.playbackRate.value = Number(el('Speed').value);
-      source.loop = el('Loop').checked;
+      if (!gain) {
+        gain = audio.createGain();
+        gain.connect(audio.destination);
+        volume();
+      }
+      source.connect(gain);
+      source.playbackRate.value = speed();
+      source.loop = loop();
       source.loopStart = offset;
       source.loopEnd = offset + length;
       const since = audio.currentTime;
-      source.onended = pause;
+      source.onended = stopClip;
       if (source.loop) source.start(since, offset);
       else source.start(since, offset, length);
       el('Stop').disabled = false;
@@ -175,18 +410,43 @@ const reviewEditor = (() => {
   function updateEntry(n) {
     const row = doc.lines[n], entry = entries[n];
     const stamp = document.createElement('small');
-    stamp.textContent = (n + 1) + ' · ' + fmt(row.words[0].start)
-      + (reviewed.has(n + 1) ? '  ✓ 已校对' : pending(n) ? '  · 待校对' : '');
-    entry.classList.toggle('flagged', pending(n));
-    entry.replaceChildren(stamp, document.createTextNode(text(row)));
+    stamp.textContent = clock(row.words[0].start);
+    stamp.title = fmt(row.words[0].start);
+    const lyrics = document.createElement('span');
+    lyrics.className = 'rv-ja';
+    lyrics.lang = 'ja';
+    for (const w of row.words) {
+      const word = document.createElement('span');
+      word.textContent = w.word;
+      lyrics.append(word);
+    }
+    const lines = document.createElement('span');
+    lines.append(lyrics);
+    if (row.chinese) {
+      const cn = document.createElement('span');
+      cn.className = 'rv-cn';
+      cn.textContent = row.chinese;
+      lines.append(cn);
+    }
+    entry.replaceChildren(stamp, lines);
+    if (pending(n) || reviewed.has(n + 1)) {
+      const note = document.createElement('small');
+      note.className = pending(n) ? 'flagged' : 'reviewed';
+      note.textContent = pending(n) ? '待校对' : '已校对';
+      entry.append(note);
+    }
     entry.setAttribute('aria-current', n === index);
+  }
+
+  function renderCount() {
+    const count = [...flags.keys()].filter(n => !reviewed.has(n)).length;
+    el('Count').textContent = '字幕 · ' + doc.lines.length + ' 句';
+    el('NextFlag').hidden = !count;
+    el('NextFlag').title = count + ' 句待校对';
   }
 
   function renderControls() {
     const row = line();
-    const count = [...flags.keys()].filter(n => !reviewed.has(n)).length;
-    el('Count').textContent = count ? count + ' 句待校对' : '共 ' + doc.lines.length + ' 句';
-    el('NextFlag').disabled = !count;
     el('Position').textContent = '第 ' + (index + 1) + ' / ' + doc.lines.length + ' 句';
     el('Checked').checked = reviewed.has(index + 1);
     el('Flag').hidden = !pending(index);
@@ -208,8 +468,8 @@ const reviewEditor = (() => {
     drawWave();
   }
 
-  function select(n, wi = 0) {
-    pause();
+  function select(n, wi = 0, following = false) {
+    if (!following) pause();
     const reload = n !== index || !clip;
     entries[index]?.setAttribute('aria-current', 'false');
     index = n;
@@ -218,7 +478,12 @@ const reviewEditor = (() => {
     entry.setAttribute('aria-current', 'true');
     const list = el('List');
     const top = entry.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    if (top < 0 || top + entry.offsetHeight > list.clientHeight) list.scrollTop += top;
+    if (!entry.hidden && (top < 0 || top + entry.offsetHeight > list.clientHeight)) {
+      list.scrollTop += top - (list.clientHeight - entry.offsetHeight) / 2;
+    }
+    el('Prev').disabled = !index;
+    el('Next').disabled = index === entries.length - 1;
+    if (el('Editor').hidden) return;
     renderControls();
     if (reload || current().start < clip.start || current().end > clip.start + clip.duration + .01) loadClip();
   }
@@ -232,6 +497,7 @@ const reviewEditor = (() => {
 
   function apply() {
     if (!doc || saving) return false;
+    if (el('Editor').hidden) return true;
     const start = ms(el('Start').valueAsNumber), end = ms(el('End').valueAsNumber);
     const [before, after] = bounds();
     const word = el('Text').value, chinese = line().chinese === null ? null : el('Chinese').value;
@@ -254,6 +520,7 @@ const reviewEditor = (() => {
     if (checked) reviewed.add(index + 1); else reviewed.delete(index + 1);
     markDirty();
     updateEntry(index);
+    renderCount();
     renderControls();
     if (clip && (start < clip.start || end > clip.start + clip.duration + .01)) loadClip();
     return true;
@@ -265,69 +532,145 @@ const reviewEditor = (() => {
       const row = doc.lines[n];
       btn.hidden = !(text(row) + ' ' + (row.chinese || '')).toLowerCase().includes(query);
     });
+    el('NoMatch').hidden = entries.some(entry => !entry.hidden);
   }
 
-  function close() {
+  function leave() {
+    if (!canDiscard()) return false;
     pause();
     ++openSeq;
     request?.abort();
+    releaseMedia();
     request = clip = doc = entries = null;
-    panel.hidden = true;
+    dragging = null;
+    el('List').replaceChildren();
+    panel.hidden = el('Editor').hidden = true;
+    el('EditToggle').setAttribute('aria-expanded', 'false');
+    $('listenLibrary').hidden = false;
     dirty = false;
     undo = [];
+    return true;
   }
 
-  async function open(id, page) {
-    if (doc?.id === id) {
-      $('page-' + page).append(panel);
-      panel.scrollIntoView({block:'center'});
-      drawWave();
-      return;
-    }
-    if (!canDiscard()) return;
-    close();
+  async function open(id) {
+    if (!leave()) return;
+    if (currentPage !== 'listen') switchPage('listen');
     const seq = openSeq;
     try {
       const data = await api('/api/review?id=' + encodeURIComponent(id));
       if (seq !== openSeq) return;
       doc = {...data, id};
+      index = wordIndex = 0;
       flags = new Map();
       for (const flag of data.flags) {
         if (!doc.lines[flag.line - 1]) continue;
         flags.set(flag.line, [flags.get(flag.line), flag.reason].filter(Boolean).join(' '));
       }
       reviewed = new Set(data.reviewed);
-      el('Title').textContent = doc.title;
+      el('Title').title = el('Title').textContent = doc.title;
       el('OriginalLabel').hidden = !data.vocals;
-      el('Original').checked = false;
+      el('Original').checked = el('Loop').checked = false;
       el('Search').value = '';
+      el('NoMatch').hidden = true;
       el('Undo').disabled = el('Save').disabled = true;
-      status('可跳过校对，直接投送。首次保存会保留原结果备份。');
+      status('首次保存会保留原结果备份。');
       entries = data.lines.map((row, n) => {
         const btn = document.createElement('button');
-        btn.onclick = () => { if (apply()) select(n); };
+        btn.onclick = () => jump(n);
         return btn;
       });
       entries.forEach((entry, n) => updateEntry(n));
       el('List').replaceChildren(...entries);
-      $('page-' + page).append(panel);
+      $('listenLibrary').hidden = true;
       panel.hidden = false;
+      renderCount();
       select(0);
-      panel.scrollIntoView({block:'center'});
-    } catch (error) { showToast(error.message, true); }
+      attachMedia();
+      window.scrollTo(0, 0);
+      el('Close').focus({preventScroll:true});
+    } catch (error) {
+      if (seq !== openSeq) return;
+      leave();
+      showToast(error.message, true);
+    }
   }
 
-  function button(id, page, count = 0) {
+  function button(id, count = 0) {
     const btn = document.createElement('button');
     btn.className = 'btn sm rv-open';
-    btn.textContent = '校对与试听' + (count ? ' · ' + count : '');
-    btn.title = count ? count + ' 句建议试听，可跳过' : '可选，直接在这里校对';
+    btn.textContent = '试听';
+    btn.title = count ? count + ' 句建议试听，可跳过' : '播放素材，可按需校对字幕';
     btn.onclick = event => {
       event.stopPropagation();
-      open(id, page);
+      open(id);
     };
     return btn;
   }
+
+  let lastResults;
+  function renderLibrary(next) {
+    if (!panel.hidden) return;
+    const query = $('listenSearch').value.trim().toLowerCase();
+    const items = next.library_items.filter(item => item.reviewable);
+    $('listenRoot').value = next.library_root;
+    $('listenNote').textContent = next.checked.length ? '与投送共用目录，切换会清空投送勾选' : '与投送共用目录';
+    $('listenErrors').hidden = !next.library_errors.length;
+    $('listenErrors').textContent = next.library_errors.join('；').slice(0, 160);
+    const key = JSON.stringify([items, query, !items.length && next.scanning]);
+    if (key === lastResults) return;
+    lastResults = key;
+    const rows = [];
+    for (const item of items) {
+      if (!item.entry.title.toLowerCase().includes(query)) continue;
+      const row = document.createElement('div');
+      row.className = 'listen-item';
+      const type = document.createElement('span');
+      type.className = 'listen-type';
+      type.textContent = item.entry.video.split('.').pop().toUpperCase();
+      const main = document.createElement('div');
+      main.className = 'list-main';
+      const title = document.createElement('div');
+      title.className = 'list-title';
+      title.textContent = item.entry.title;
+      const sub = document.createElement('div');
+      sub.className = 'list-sub';
+      sub.textContent = [
+        item.entry.chinese ? '日语逐词 · 中文' : '日语逐词',
+        (item.created || '').replace('T', ' ').slice(0, 16),
+        item.pending_review ? item.pending_review + ' 句待校对' : ''
+      ].filter(Boolean).join('  ·  ');
+      main.append(title, sub);
+      row.append(type, main, button(item.id, item.pending_review));
+      rows.push(row);
+    }
+    $('listenCount').textContent = rows.length;
+    if (!rows.length) {
+      const empty = document.createElement('div');
+      empty.className = 'list-empty';
+      empty.textContent = items.length ? '没有匹配的素材' : next.scanning ? '正在读取结果…'
+        : '还没有可试听的素材。请先完成字幕处理，或选择其他结果目录。';
+      rows.push(empty);
+    }
+    $('listenList').replaceChildren(...rows);
+  }
+  $('listenSearch').oninput = () => renderLibrary(state);
+
+  function setEditing(editing, n = index, wi = wordIndex) {
+    pause();
+    el('Editor').hidden = !editing;
+    el('EditToggle').setAttribute('aria-expanded', editing);
+    if (editing) select(n, wi);
+    else {
+      request?.abort();
+      request = clip = null;
+    }
+  }
+  el('EditToggle').onclick = () => {
+    if (apply()) setEditing(el('Editor').hidden);
+  };
+  el('Editor').addEventListener('focusin', event => {
+    if (event.target.matches('input')) pause();
+  });
 
   el('Wave').onpointerdown = e => {
     if (!clip || saving) return;
@@ -358,7 +701,6 @@ const reviewEditor = (() => {
   el('PlayWord').onclick = () => play(false);
   el('PlayLine').onclick = () => play(true);
   el('Stop').onclick = pause;
-  el('Speed').onchange = el('Loop').onchange = pause;
   el('Original').onchange = loadClip;
   el('Search').oninput = search;
   el('NextFlag').onclick = () => {
@@ -367,10 +709,20 @@ const reviewEditor = (() => {
     search();
     for (let offset = 1; offset <= doc.lines.length; offset++) {
       const next = (index + offset) % doc.lines.length;
-      if (pending(next)) return select(next);
+      if (pending(next)) {
+        setEditing(true, next, 0);
+        seek(startOf(next), false);
+        return;
+      }
     }
   };
-  el('Close').onclick = () => { if (canDiscard()) close(); };
+  el('Close').onclick = () => {
+    if (leave()) {
+      renderLibrary(state);
+      refreshLibrary();
+      window.scrollTo(0, 0);
+    }
+  };
   el('Undo').onclick = () => {
     const item = undo.pop();
     if (item) {
@@ -379,7 +731,9 @@ const reviewEditor = (() => {
       row.chinese = item.chinese;
       if (item.checked) reviewed.add(item.index + 1); else reviewed.delete(item.index + 1);
       updateEntry(item.index);
+      renderCount();
       select(item.index, item.wordIndex);
+      seek(startOf(item.index), false);
     } else renderControls();
     dirty = undo.length !== 0;
     el('Undo').disabled = el('Save').disabled = !dirty;
@@ -387,6 +741,7 @@ const reviewEditor = (() => {
   };
   el('Save').onclick = async () => {
     if (!apply()) return;
+    pause();
     saving = true;
     panel.inert = true;
     try {
@@ -414,5 +769,5 @@ const reviewEditor = (() => {
       event.returnValue = '';
     }
   });
-  return {button, pause, canDiscard, hasChanges: () => dirty || saving};
+  return {button, leave, renderLibrary, canDiscard, hasChanges: () => dirty || saving};
 })();

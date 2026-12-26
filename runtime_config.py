@@ -18,8 +18,6 @@ DEFAULT_SETTINGS = {
     'address': '',
     'copy_video': True,
     'mode': 'song',
-    'device': 'cpu',
-    'alignment_model': 'auto',
     'custom_ffmpeg': '',
     'mirror_profile': 'auto_cn',
     'initialized': False,
@@ -84,11 +82,9 @@ def load_settings():
         data = dict(DEFAULT_SETTINGS)
     for k, v in DEFAULT_SETTINGS.items():
         data.setdefault(k, v)
-    from engine.devices import DEVICE_CHOICES, MODEL_CHOICES
-    if data['device'] not in DEVICE_CHOICES:
-        data['device'] = 'cpu'
-    if data['alignment_model'] not in MODEL_CHOICES:
-        data['alignment_model'] = 'auto'
+    # Ignore retired inference settings while preserving the phone's device_name.
+    for key in ('device', 'alignment_model', '_accelerator', 'refresh_vocals'):
+        data.pop(key, None)
     if data.get('portable', True):
         data['portable'] = True
         data.update({name: str(BASE / value) for name, value in PATHS.items()})

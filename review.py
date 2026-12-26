@@ -16,6 +16,11 @@ NATIVE = '日语逐词.json'
 MANIFEST = 'material.json'
 JP = '日语.srt'
 CN = '中文.srt'
+MEDIA_TYPES = {
+    '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm',
+    '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.m4a': 'audio/mp4',
+    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.flac': 'audio/flac',
+}
 
 
 def _revision(folder, names):
@@ -47,8 +52,10 @@ class Review:
                 or self.info.get('chinese') not in ('', None, CN)):
             raise ValueError('请选择助手已完成的标准结果包。')
         self.video = (self.folder / self.info['video']).resolve()
-        if self.video.suffix.lower() not in {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4a', '.mp3', '.wav', '.flac'}:
+        if self.video.suffix.lower() not in MEDIA_TYPES:
             raise ValueError('不支持此音视频格式。')
+        self.media_kind = MEDIA_TYPES[self.video.suffix.lower()].split('/')[0]
+        self.duration = self.info.get('duration')
         if audio_only and self.info.get('mode') in ('song', 'dialogue'):
             self.local = {'mode': self.info['mode']}
             return
@@ -61,7 +68,6 @@ class Review:
             self.cn = parse_srt((self.folder / CN).read_text(encoding='utf-8-sig'))
             if len(self.cn) != len(self.segments):
                 raise ValueError('日语和中文的句数不匹配，无法同步校对。')
-        self.duration = self.info.get('duration')
 
     def _audio_file(self, settings, original):
         key = self.info.get('video_sha256', '')
@@ -71,6 +77,37 @@ class Review:
             if path.is_file():
                 return path
         return self.video
+
+    def vocals_file(self, settings):
+        if self.local.get('mode') == 'song':
+            path = self._audio_file(settings, False)
+            if path != self.video and path.resolve() == Path(settings['cache']).resolve() / path.parent.name / path.name:
+                return path.resolve()
+        return None
+
+    def transcode(self, settings, start):
+        """Stream from a requested time. Closing this iterator also stops FFmpeg."""
+        command = [
+            settings['ffmpeg'], '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+            '-ss', f'{start:.6f}', '-i', str(self.video), '-sn', '-dn', '-ac', '2',
+        ]
+        if self.media_kind == 'video':
+            command += [
+                '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'libvpx', '-threads', '2',
+                '-vf', "scale='min(iw,1280)':'min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                '-deadline', 'realtime', '-cpu-used', '6', '-b:v', '2M', '-pix_fmt', 'yuv420p',
+                '-c:a', 'libopus', '-b:a', '128k', '-f', 'webm', '-live', '1', '-cluster_time_limit', '500',
+            ]
+        else:
+            command += ['-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '160k', '-f', 'mp3']
+        with subprocess.Popen(command + ['pipe:1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
+            try:
+                while chunk := process.stdout.read1(64 * 1024):
+                    yield chunk
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
     def probe_duration(self, settings):
         if self.duration:
@@ -97,7 +134,7 @@ class Review:
                       for i, s in enumerate(self.segments)],
             'flags': self.local.get('review_flags', []),
             'reviewed': self.local.get('reviewed_lines', []),
-            'vocals': self.local.get('mode') == 'song' and self._audio_file(settings, False) != self.video,
+            'vocals': self.vocals_file(settings) is not None,
         }
 
     def audio(self, settings, start, end, original=False):
