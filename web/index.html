@@ -2724,7 +2724,7 @@ setInterval(() => {
   });
 }, 1000);
 setInterval(() => {
-  if (currentPage === 'transfer' || (currentPage === 'listen' && !$('listenLibrary').hidden)) refreshLibrary();
+  if ((currentPage === 'transfer' || (currentPage === 'listen' && !$('listenLibrary').hidden)) && !state?.scanning) refreshLibrary();
 }, 5000);
 </script>
 </body>
