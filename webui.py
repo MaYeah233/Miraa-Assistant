@@ -30,6 +30,7 @@ from dependency_manager import (
 )
 from drop_protocol import DropServer, Material, network_addresses
 from library import report_items, scan_library
+from review import Review
 from runtime_config import load_settings, save_settings
 from workflow import BASE, VERSION, input_tracks, now, read_json, write_json
 
@@ -436,7 +437,7 @@ class WebController:
                     self.status = dep_err.message
             elif kind == 'finished':
                 if event.get('status') == 'complete':
-                    self.status = f'已完成 {event.get("successes", 0)} 项。到“投送”页面勾选结果即可。'
+                    self.status = f'已完成 {event.get("successes", 0)} 项。可直接投送，也可以在队列中校对。'
                     self.progress = 100.0
                 else:
                     self.status = '已结束处理；未完成的任务可查看结果目录中的说明。'
@@ -835,7 +836,29 @@ class WebController:
         threading.Thread(target=cleanup_and_exit, daemon=True).start()
         return {'ok': True}
 
+    def review_folder(self, item_id):
+        # Never accept a file path from the client.
+        with self.lock:
+            for job in self.jobs:
+                if job['id'] == item_id and job['status'] == '完成':
+                    return job['output']
+            for item in self.library_items:
+                if item['id'] == item_id and item.get('reviewable'):
+                    return item['directory']
+        raise ValueError('找不到已完成的素材，请刷新列表。')
+
     def handle_api(self, method, path, query, payload):
+        if method == 'GET' and path == '/api/review':
+            folder = self.review_folder(query['id'][0])
+            return 200, Review(folder).view(self._get_settings_snapshot())
+        if method == 'POST' and path == '/api/review/save':
+            with self.lock:
+                if self.server or self.sharing_preparing:
+                    raise ValueError('请先停止投送再保存校对，避免手机收到不同版本的文件。')
+                folder = self.review_folder(payload.get('id'))
+                result = Review(folder).save(self.settings, payload)
+            self.refresh_library()
+            return 200, result
         if method == 'GET' and path == '/api/state':
             return 200, self.get_state()
         if method == 'POST' and path == '/api/jobs/add':
@@ -1020,10 +1043,38 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if parsed.path in ('/review.js', '/review.css'):
+                body = (BASE / 'web' / parsed.path[1:]).read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/javascript; charset=utf-8' if parsed.path.endswith('.js') else 'text/css; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if parsed.path.startswith('/api/'):
                 need_token = parsed.path != '/api/state'
                 if need_token and not hmac.compare_digest(self.headers.get('X-Miraa-Token', ''), api_token):
                     return self.send_json(403, {'error': '缺少或无效的本地会话令牌，请刷新页面后重试'})
+                if parsed.path == '/api/review/audio':
+                    try:
+                        query = parse_qs(parsed.query)
+                        folder = controller.review_folder(query['id'][0])
+                        body = Review(folder, audio_only=True).audio(
+                            controller._get_settings_snapshot(), float(query['start'][0]),
+                            float(query['end'][0]), original=query.get('original') == ['1'])
+                    except Exception as error:
+                        return self.send_json(400, {'error': str(error)})
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/octet-stream')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    try:
+                        self.wfile.write(body)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                    return
                 try:
                     status, result = controller.handle_api('GET', parsed.path, parse_qs(parsed.query), {})
                     return self.send_json(status, result)

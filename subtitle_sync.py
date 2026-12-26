@@ -34,7 +34,10 @@ def timestamp(value):
 
 
 def synchronize_chinese(text, segments):
-    cues = parse_srt(text)
+    return synchronize_cues(parse_srt(text), segments)
+
+
+def synchronize_cues(cues, segments):
     if len(cues) != len(segments):
         raise ValueError(f'中文有 {len(cues)} 句，日语有 {len(segments)} 句，不能按顺序一一同步。'
                          '请先配好句子；若要使用原时间，可取消“中文逐句跟随日语”。')

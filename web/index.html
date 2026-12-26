@@ -796,7 +796,18 @@ input[readonly] {
   .field-label { width: auto; }
   .hint-line { margin-left: 0; }
 }
+@media (max-width: 560px) {
+  .sidebar { left: 8px; right: 8px; padding: 6px 8px; gap: 2px; }
+  .nav-btn { gap: 4px; padding: 8px 6px; white-space: nowrap; }
+  .theme-btn { padding: 5px 2px; white-space: nowrap; }
+  .theme-switch { gap: 1px; }
+}
+@media (max-width: 365px) {
+  .nav-btn svg { display: none; }
+}
 </style>
+<link rel="stylesheet" href="/review.css">
+<script defer src="/review.js"></script>
 </head>
 <body>
 <div class="layout">
@@ -809,7 +820,7 @@ input[readonly] {
             <span class="brand-wordmark">Miraa</span>
             <span class="brand-pill">助手</span>
           </div>
-          <div class="brand-sub" id="versionLabel">v0.3.1</div>
+          <div class="brand-sub" id="versionLabel"></div>
         </div>
       </div>
     </div>
@@ -922,6 +933,66 @@ input[readonly] {
           </div>
           <div class="hint-line" style="margin-left:0;margin-top:10px">处理结果会保存在 output 文件夹中；完成后不会自动发送到手机。</div>
         </div>
+        <section id="reviewPanel" class="card" hidden aria-label="字幕校对与试听">
+          <header class="rv-bar">
+            <div class="rv-heading">
+              <h2>字幕校对与试听</h2>
+              <div id="rvTitle"></div>
+            </div>
+            <button class="btn sm" id="rvClose">收起</button>
+          </header>
+          <div class="rv-grid">
+            <div class="rv-sidebar">
+              <div class="rv-bar">
+                <strong id="rvCount"></strong>
+                <button class="btn sm" id="rvNextFlag">下一处待校对</button>
+              </div>
+              <input type="search" id="rvSearch" aria-label="搜索字幕" placeholder="搜索日语或中文">
+              <div id="rvList" aria-label="字幕列表"></div>
+            </div>
+            <div class="rv-detail">
+              <div class="rv-bar">
+                <span id="rvPosition"></span>
+                <label><input type="checkbox" id="rvChecked"> 已校对</label>
+              </div>
+              <div id="rvFlag" hidden></div>
+              <div id="rvWords" aria-label="逐词时间轴"></div>
+              <div class="rv-translation" id="rvTranslation"></div>
+              <div id="rvWaveBox">
+                <canvas id="rvWave" aria-label="试听波形，可拖动两端调整所选词的时间"></canvas>
+                <span id="rvCursor" hidden></span>
+                <span id="rvAudioState" role="status"></span>
+              </div>
+              <div class="rv-bar rv-scale">
+                <span id="rvFrom"></span><span>拖动标线微调起止时间</span><span id="rvTo"></span>
+              </div>
+              <div class="btn-row rv-transport">
+                <button class="btn sm" id="rvPlayWord">试听选中词</button>
+                <button class="btn sm" id="rvPlayLine">试听整句</button>
+                <button class="btn sm" id="rvStop" disabled>停止</button>
+                <label><input type="checkbox" id="rvLoop"> 循环</label>
+                <select id="rvSpeed" aria-label="试听速度">
+                  <option value=".5">0.5×</option><option value=".75">0.75×</option>
+                  <option value="1" selected>1×</option><option value="1.25">1.25×</option>
+                </select>
+                <label id="rvOriginalLabel" hidden><input type="checkbox" id="rvOriginal"> 原声</label>
+              </div>
+              <div class="rv-fields">
+                <label>日语词语<input type="text" id="rvText"></label>
+                <label>开始（秒）<input type="number" id="rvStart" min="0" step="0.001"></label>
+                <label>结束（秒）<input type="number" id="rvEnd" min="0" step="0.001"></label>
+              </div>
+              <label id="rvChineseLabel">本句中文<input type="text" id="rvChinese"></label>
+            </div>
+          </div>
+          <footer class="rv-bar">
+            <span id="rvStatus" role="status">可跳过校对，直接投送。</span>
+            <div class="btn-row">
+              <button class="btn sm" id="rvUndo" disabled>撤销</button>
+              <button class="btn primary" id="rvSave" disabled>保存校对</button>
+            </div>
+          </footer>
+        </section>
       </section>
 
       <!-- 投送页 -->
@@ -1212,6 +1283,7 @@ let wizardStep = 1;
 let wizardCheckedOnBoot = false;
 let shownDepErrKey = '';
 let initDetailsUserPref = null;
+let editingQueue = false;
 
 function setInitDetailsExpanded(expanded) {
   const card = $('initCard');
@@ -1264,6 +1336,7 @@ function applyTheme(mode) {
 }
 
 function switchPage(page) {
+  if (currentPage !== page) reviewEditor.pause();
   currentPage = page;
   document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === 'page-' + page));
   document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.page === page));
@@ -1295,6 +1368,8 @@ function collectSettings() {
   };
 }
 
+let lastJobs = '', lastLibrary = '', lastManual = '';
+
 function renderState(next) {
   if (!next) return;
   state = next;
@@ -1313,49 +1388,57 @@ function renderState(next) {
   }
 
   // Processing controls
-  document.querySelectorAll('.proc-ctrl').forEach(el => el.disabled = next.processing);
-  $('startProcessBtn').disabled = next.processing;
+  setQueueBusy(editingQueue);
   $('cancelProcessBtn').disabled = !next.processing;
   $('progressBar').style.width = `${Math.max(0, Math.min(100, next.progress || 0))}%`;
   $('processStatus').textContent = next.status;
 
   // Jobs list
-  const jobsBox = $('jobsList');
-  jobsBox.innerHTML = '';
-  if (!next.jobs.length) {
-    jobsBox.innerHTML = '<div class="list-empty">还没有待处理的任务；在上方选好视频和字幕后，直接点“开始处理”即可</div>';
-  } else {
-    next.jobs.forEach(job => {
-      const row = document.createElement('div');
-      row.className = 'list-item' + (selectedJobs.has(job.id) ? ' selected' : '');
-      row.onclick = () => {
-        if (next.processing) return;
-        if (selectedJobs.has(job.id)) selectedJobs.delete(job.id);
-        else selectedJobs.add(job.id);
-        renderState(state);
-      };
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.className = 'check-box';
-      chk.checked = selectedJobs.has(job.id);
-      chk.disabled = next.processing;
-      chk.onclick = e => {
-        e.stopPropagation();
-        if (chk.checked) selectedJobs.add(job.id);
-        else selectedJobs.delete(job.id);
-        row.classList.toggle('selected', chk.checked);
-      };
-      const main = document.createElement('div');
-      main.className = 'list-main';
-      main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
-      main.querySelector('.list-title').textContent = job.title || job.video;
-      main.querySelector('.list-sub').textContent = job.layout === 'bilingual' ? '双语字幕' : '日语 / 中文分开';
-      const badge = document.createElement('span');
-      badge.className = 'badge' + (job.status === '完成' ? ' ok' : (job.status === '失败' ? ' warn' : ''));
-      badge.textContent = job.status;
-      row.append(chk, main, badge);
-      jobsBox.append(row);
-    });
+  const lastJobsKey = JSON.stringify([next.jobs, next.processing, [...selectedJobs]]);
+  if (lastJobsKey !== lastJobs) {
+    lastJobs = lastJobsKey;
+    const jobsBox = $('jobsList');
+    jobsBox.innerHTML = '';
+    if (!next.jobs.length) {
+      jobsBox.innerHTML = '<div class="list-empty">还没有待处理的任务；在上方选好视频和字幕后，直接点“开始处理”即可</div>';
+    } else {
+      next.jobs.forEach(job => {
+        const row = document.createElement('div');
+        row.className = 'list-item' + (selectedJobs.has(job.id) ? ' selected' : '');
+        row.onclick = () => {
+          if (next.processing) return;
+          if (selectedJobs.has(job.id)) selectedJobs.delete(job.id);
+          else selectedJobs.add(job.id);
+          renderState(state);
+        };
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'check-box';
+        chk.checked = selectedJobs.has(job.id);
+        chk.disabled = next.processing;
+        chk.onclick = e => {
+          e.stopPropagation();
+          if (chk.checked) selectedJobs.add(job.id);
+          else selectedJobs.delete(job.id);
+          row.classList.toggle('selected', chk.checked);
+        };
+        const main = document.createElement('div');
+        main.className = 'list-main';
+        main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
+        main.querySelector('.list-title').textContent = job.title || job.video;
+        const filename = path => (path || '').split(/[\\/]/).pop();
+        const tracks = job.layout === 'bilingual' ? '双语 · ' + filename(job.subtitle)
+          : '日语 · ' + filename(job.japanese) + (job.chinese ? ' / 中文 · ' + filename(job.chinese) : '');
+        main.querySelector('.list-sub').textContent = tracks;
+        main.title = tracks;
+        const badge = document.createElement('span');
+        badge.className = 'badge' + (job.status === '完成' ? ' ok' : (job.status === '失败' ? ' warn' : ''));
+        badge.textContent = job.status;
+        row.append(chk, main, badge);
+        if (job.status === '完成') row.append(reviewEditor.button(job.id, 'process'));
+        jobsBox.append(row);
+      });
+    }
   }
 
   // Library
@@ -1366,47 +1449,52 @@ function renderState(next) {
     ? '部分目录无法读取：' + next.library_errors.join('；').slice(0, 120)
     : `${readyCount} 项可投送，已选 ${checkedSet.size} 项（自动刷新）`;
 
-  const libBox = $('libraryList');
-  const prevScroll = libBox.scrollTop;
-  libBox.innerHTML = '';
-  if (!next.library_items.length) {
-    libBox.innerHTML = '<div class="list-empty">还没有可投送的素材，请先在“字幕处理”生成或选择其他目录</div>';
-  } else {
-    next.library_items.forEach(item => {
-      const row = document.createElement('div');
-      row.className = 'list-item' + (focusedLibraryId === item.id ? ' selected' : '');
-      row.onclick = () => {
-        focusedLibraryId = item.id;
-        if (item.ready) {
-          api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
-        } else {
-          renderState(state);
-        }
-      };
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.className = 'check-box';
-      chk.checked = checkedSet.has(item.id);
-      chk.disabled = !item.ready;
-      chk.onclick = e => {
-        e.stopPropagation();
-        focusedLibraryId = item.id;
-        if (item.ready) api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
-      };
-      const main = document.createElement('div');
-      main.className = 'list-main';
-      main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
-      main.querySelector('.list-title').textContent = item.entry.title;
-      const tracks = item.entry.chinese ? '日语逐词 + 中文' : '日语逐词';
-      const created = (item.created || '').split('+')[0].replace('T', ' ');
-      main.querySelector('.list-sub').textContent = `${created} · ${tracks}`;
-      const badge = document.createElement('span');
-      badge.className = 'badge ' + (item.ready ? 'ok' : 'warn');
-      badge.textContent = item.status;
-      row.append(chk, main, badge);
-      libBox.append(row);
-    });
-    libBox.scrollTop = prevScroll;
+  const lastLibraryKey = JSON.stringify([next.library_items, next.checked, focusedLibraryId]);
+  if (lastLibraryKey !== lastLibrary) {
+    lastLibrary = lastLibraryKey;
+    const libBox = $('libraryList');
+    const prevScroll = libBox.scrollTop;
+    libBox.innerHTML = '';
+    if (!next.library_items.length) {
+      libBox.innerHTML = '<div class="list-empty">还没有可投送的素材，请先在“字幕处理”生成或选择其他目录</div>';
+    } else {
+      next.library_items.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'list-item' + (focusedLibraryId === item.id ? ' selected' : '');
+        row.onclick = () => {
+          focusedLibraryId = item.id;
+          if (item.ready) {
+            api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
+          } else {
+            renderState(state);
+          }
+        };
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'check-box';
+        chk.checked = checkedSet.has(item.id);
+        chk.disabled = !item.ready;
+        chk.onclick = e => {
+          e.stopPropagation();
+          focusedLibraryId = item.id;
+          if (item.ready) api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
+        };
+        const main = document.createElement('div');
+        main.className = 'list-main';
+        main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
+        main.querySelector('.list-title').textContent = item.entry.title;
+        const tracks = item.entry.chinese ? '日语逐词 + 中文' : '日语逐词';
+        const created = (item.created || '').split('+')[0].replace('T', ' ');
+        main.querySelector('.list-sub').textContent = `${created} · ${tracks}`;
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (item.ready ? 'ok' : 'warn');
+        badge.textContent = item.status;
+        row.append(chk, main, badge);
+        if (item.reviewable) row.append(reviewEditor.button(item.id, 'transfer', item.pending_review));
+        libBox.append(row);
+      });
+      libBox.scrollTop = prevScroll;
+    }
   }
 
   // Share buttons
@@ -1448,31 +1536,35 @@ function renderState(next) {
   }
 
   // Manual list
-  const manBox = $('manualList');
-  manBox.innerHTML = '';
-  if (!next.manual.length) {
-    manBox.innerHTML = '<div class="list-empty">还没有手动添加的素材</div>';
-  } else {
-    next.manual.forEach((entry, idx) => {
-      const row = document.createElement('div');
-      row.className = 'list-item' + (selectedManualIdx === idx ? ' selected' : '');
-      row.onclick = () => {
-        selectedManualIdx = idx;
-        $('manVideo').value = entry.video || '';
-        $('manJapanese').value = entry.japanese || '';
-        $('manChinese').value = entry.chinese || '';
-        $('manTitle').value = entry.title || '';
-        $('manSyncCn').checked = entry.sync_chinese !== false;
-        renderState(state);
-      };
-      const main = document.createElement('div');
-      main.className = 'list-main';
-      main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
-      main.querySelector('.list-title').textContent = entry.title || entry.video;
-      main.querySelector('.list-sub').textContent = `${entry.japanese}${entry.chinese ? ' + ' + entry.chinese : ''}`;
-      row.append(main);
-      manBox.append(row);
-    });
+  const lastManualKey = JSON.stringify([next.manual, selectedManualIdx]);
+  if (lastManualKey !== lastManual) {
+    lastManual = lastManualKey;
+    const manBox = $('manualList');
+    manBox.innerHTML = '';
+    if (!next.manual.length) {
+      manBox.innerHTML = '<div class="list-empty">还没有手动添加的素材</div>';
+    } else {
+      next.manual.forEach((entry, idx) => {
+        const row = document.createElement('div');
+        row.className = 'list-item' + (selectedManualIdx === idx ? ' selected' : '');
+        row.onclick = () => {
+          selectedManualIdx = idx;
+          $('manVideo').value = entry.video || '';
+          $('manJapanese').value = entry.japanese || '';
+          $('manChinese').value = entry.chinese || '';
+          $('manTitle').value = entry.title || '';
+          $('manSyncCn').checked = entry.sync_chinese !== false;
+          renderState(state);
+        };
+        const main = document.createElement('div');
+        main.className = 'list-main';
+        main.innerHTML = `<div class="list-title"></div><div class="list-sub"></div>`;
+        main.querySelector('.list-title').textContent = entry.title || entry.video;
+        main.querySelector('.list-sub').textContent = `${entry.japanese}${entry.chinese ? ' + ' + entry.chinese : ''}`;
+        row.append(main);
+        manBox.append(row);
+      });
+    }
   }
 
   // Logs
@@ -1800,20 +1892,25 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
   });
   row.addEventListener('drop', async e => {
     e.preventDefault();
-    e.stopPropagation();
     dragDepth = 0;
     row.classList.remove('drop-active');
+    if (e.dataTransfer?.files?.length > 1) return; // let the card handle groups
+    e.stopPropagation();
     row.closest('.card')?.classList.remove('drop-active');
-    if (targetId.startsWith('in') && state?.processing) {
+    const isJob = targetId.startsWith('in');
+    if (isJob && (editingQueue || state?.processing)) {
       return showToast('正在处理任务，暂不能替换输入文件', true);
     }
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
+    if (isJob) setQueueBusy(true);
     try {
       await storeDroppedFile(file, $(targetId));
       showToast(`已载入：${file.name}`);
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      if (isJob) setQueueBusy(false);
     }
   });
 });
@@ -1829,7 +1926,7 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
     e.preventDefault();
     depth = 0;
     card.classList.remove('drop-active');
-    if (state?.processing) return showToast('正在处理任务，暂不能替换输入文件', true);
+    if (editingQueue || state?.processing) return showToast('请等当前操作完成。', true);
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) return;
     const media = files.filter(f => MEDIA_EXTS.has(fileExt(f.name)));
@@ -1841,33 +1938,33 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
     if (subs.length > 2) {
       return showToast(`每组素材最多 2 个字幕文件（检测到 ${subs.length} 个），请仅拖入同一组视频与字幕`, true);
     }
+    // Publish a whole group only once all uploads have succeeded.
+    const layout = subs.length === 2 ? 'separate' : currentLayout;
+    const group = media.length && (subs.length || $('inVideo').value);
+    const targets = {};
+    if (media.length) targets.inVideo = media[0];
+    if (subs.length === 2) {
+      targets.inChinese = subs.find(f => isChineseSubName(f.name)) || subs[1];
+      targets.inJapanese = subs.find(f => f !== targets.inChinese);
+    } else if (subs.length) {
+      const fillChinese = !group && $('inJapanese').value.trim() && !$('inChinese').value.trim();
+      const target = layout === 'bilingual' ? 'inSubtitle'
+        : isChineseSubName(subs[0].name) || fillChinese ? 'inChinese' : 'inJapanese';
+      targets[target] = subs[0];
+    }
     const loaded = [];
+    setQueueBusy(true);
     try {
-      if (media.length) {
-        await storeDroppedFile(media[0], $('inVideo'));
-        loaded.push(media[0].name);
+      const pending = {};
+      for (const [id, file] of Object.entries(targets)) {
+        showToast(`正在载入：${file.name}…`);
+        const result = await uploadFileStream(file, pct => showToast(`正在载入 ${file.name}（${pct}%）`));
+        pending[id] = result.path;
+        loaded.push(file.name);
       }
-      if (subs.length === 2) {
-        setLayout('separate');
-        let cnFile = subs.find(f => isChineseSubName(f.name));
-        let jpFile = subs.find(f => f !== cnFile);
-        if (!cnFile) {
-          jpFile = subs[0];
-          cnFile = subs[1];
-        }
-        if (jpFile) { await storeDroppedFile(jpFile, $('inJapanese')); loaded.push(jpFile.name); }
-        if (cnFile) { await storeDroppedFile(cnFile, $('inChinese')); loaded.push(cnFile.name); }
-      } else if (subs.length === 1) {
-        const sub = subs[0];
-        if (currentLayout === 'bilingual') {
-          await storeDroppedFile(sub, $('inSubtitle'));
-        } else if (isChineseSubName(sub.name) || ($('inJapanese').value.trim() && !$('inChinese').value.trim())) {
-          await storeDroppedFile(sub, $('inChinese'));
-        } else {
-          await storeDroppedFile(sub, $('inJapanese'));
-        }
-        loaded.push(sub.name);
-      }
+      if (group) clearDraft();
+      setLayout(layout);
+      for (const [id, path] of Object.entries(pending)) $(id).value = path;
       if (loaded.length) {
         const extra = unknown.length ? `（已忽略不支持的文件：${unknown.map(f => f.name).join('、')}）` : '';
         showToast(`已自动识别载入：${loaded.join('、')}${extra}`);
@@ -1876,6 +1973,8 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
       }
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      setQueueBusy(false);
     }
   });
 }
@@ -1920,6 +2019,17 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
   });
 }
 
+function setQueueBusy(busy) {
+  editingQueue = busy;
+  document.querySelectorAll('.proc-ctrl, #processInputCard input, #startProcessBtn').forEach(el => {
+    el.disabled = busy || !!state?.processing;
+  });
+}
+
+function clearDraft() {
+  ['inVideo', 'inSubtitle', 'inJapanese', 'inChinese'].forEach(id => $(id).value = '');
+}
+
 function draftJob() {
   return {
     video: $('inVideo').value,
@@ -1931,10 +2041,13 @@ function draftJob() {
 }
 
 $('addJobBtn').onclick = async () => {
+  setQueueBusy(true);
   try {
     renderState(await api('/api/jobs/add', draftJob()));
+    clearDraft();
     showToast('已加入批量队列');
   } catch (e) { showToast(e.message, true); }
+  finally { setQueueBusy(false); }
 };
 
 $('removeJobBtn').onclick = async () => {
@@ -1945,19 +2058,21 @@ $('removeJobBtn').onclick = async () => {
   } catch (e) { showToast(e.message, true); }
 };
 
-$('clearInputBtn').onclick = () => {
-  ['inVideo', 'inSubtitle', 'inJapanese', 'inChinese'].forEach(id => $(id).value = '');
-};
+$('clearInputBtn').onclick = clearDraft;
 
 $('startProcessBtn').onclick = async () => {
+  setQueueBusy(true);
   try {
-    const next = await api('/api/processing/start', { draft: draftJob(), settings: collectSettings() });
+    const next = await api('/api/processing/start', {
+      draft: $('inVideo').value.trim() ? draftJob() : null, settings: collectSettings()
+    });
+    clearDraft();
     settingsDirty = false;
     renderState(next);
   } catch (e) {
     if (e.missing_dependency) showDepErrorModal(e.missing_dependency);
     else showToast(e.message, true);
-  }
+  } finally { setQueueBusy(false); }
 };
 
 $('cancelProcessBtn').onclick = async () => {
@@ -2158,6 +2273,7 @@ $('manualStopBtn').onclick = async () => {
 
 $('shutdownBtn').onclick = async () => {
   try {
+    if (!reviewEditor.canDiscard()) return;
     await api('/api/shutdown', {});
     document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:var(--muted);font-size:15px">Miraa助手已安全退出，可关闭此标签页。</div>';
   } catch (e) { showToast(e.message, true); }
@@ -2165,7 +2281,9 @@ $('shutdownBtn').onclick = async () => {
 
 // Init
 applyTheme(localStorage.getItem('miraa_theme') || 'auto');
-api('/api/state').then(s => { renderState(s); loadInitStatus(true); }).catch(e => showToast('无法连接本地服务：' + e.message, true));
+window.addEventListener('DOMContentLoaded', () => {
+  api('/api/state').then(s => { renderState(s); loadInitStatus(true); }).catch(e => showToast('无法连接本地服务：' + e.message, true));
+});
 let wasInstalling = false;
 setInterval(() => {
   api('/api/state').then(s => {

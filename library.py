@@ -23,7 +23,10 @@ def library_item(data, folder, source):
     ready = state == 'complete' and not missing
     status = '可投送' if ready else '缺少' + '、'.join(missing) if state == 'complete' else {'processing': '处理中', 'failed': '处理失败', 'cancelled': '已停止'}.get(state, '未完成')
     key = hashlib.sha256((str(source.resolve()) + entry['japanese']).encode()).hexdigest()[:24]
+    reviewable = ready and source.name == 'material.json' and data.get('japanese') == '日语逐词.json'
+    flagged = {flag.get('line') for flag in data.get('review_flags', []) if isinstance(flag, dict)}
     return {'id': key, 'entry': entry, 'directory': str(folder), 'source': str(source),
+            'reviewable': reviewable, 'pending_review': len(flagged.difference(data.get('reviewed_lines', []))),
             'created': data.get('created_at') or folder.name, 'ready': ready, 'status': status, 'error': data.get('error', '')}
 
 
@@ -41,7 +44,8 @@ def scan_library(root):
     reports = []
     for directory, dirs, files in os.walk(root, followlinks=False):
         folder = Path(directory)
-        dirs[:] = [name for name in dirs if name not in ('cache', 'logs', '.git', '__pycache__', 'models', '.venv') and not (folder / name).is_symlink()]
+        dirs[:] = [name for name in dirs if name not in ('cache', 'logs', '.git', '__pycache__', 'models', '.venv')
+                   and not name.startswith(('.review-', '.rollback-')) and not (folder / name).is_symlink()]
         if len(folder.relative_to(root).parts) >= 5: dirs[:] = []
         if 'material.json' in files:
             native_folders.add(folder)

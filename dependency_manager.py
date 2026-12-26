@@ -15,6 +15,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
+from engine import VERSION
+from file_batch import publish_files
 from runtime_config import BASE, DEFAULT_SETTINGS, iter_ffmpeg_candidates, save_settings
 
 WHISPER_FILES = (
@@ -652,8 +654,11 @@ def import_local_model(component, source_path, settings):
                 raise ValueError(f'所选文件夹缺少或损坏文件：{filename}')
         dest = models_root / 'faster_whisper' / 'medium'
         dest.mkdir(parents=True, exist_ok=True)
-        for filename, _ in WHISPER_FILES:
-            shutil.copy2(src / filename, dest / filename)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+            stage = Path(tmp)
+            for filename, _ in WHISPER_FILES:
+                shutil.copy2(src / filename, stage / filename)
+            publish_files({stage / name: dest / name for name, _ in WHISPER_FILES})
         return {'ok': True, 'path': str(dest)}
 
     if component == 'demucs_model':
@@ -662,7 +667,10 @@ def import_local_model(component, source_path, settings):
         dest_dir = models_root / 'torch' / 'hub' / 'checkpoints'
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = dest_dir / DEMUCS_FILENAME
-        shutil.copy2(src, dest)
+        with tempfile.TemporaryDirectory(dir=dest_dir) as tmp:
+            staged = Path(tmp) / DEMUCS_FILENAME
+            shutil.copy2(src, staged)
+            staged.replace(dest)
         return {'ok': True, 'path': str(dest)}
 
     raise ValueError('该组件不支持本地导入。')
@@ -897,65 +905,89 @@ class DependencyInstaller:
                     part_path.unlink(missing_ok=True)
                 meta_path.write_text(url, encoding='utf-8')
 
-                existing = part_path.stat().st_size if part_path.is_file() else 0
-                headers = {'User-Agent': 'Miraa-Assistant/0.3.1'}
-                if existing > 0:
-                    headers['Range'] = f'bytes={existing}-'
-                req = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(req, timeout=25) as resp:
-                    status_code = getattr(resp, 'status', 200)
-                    content_len = resp.headers.get('Content-Length')
-                    declared_len = int(content_len.strip()) if content_len and content_len.strip().isdigit() else None
+                known_total = None
+                restarted = False
+                while True:
+                    if self.cancel_event.is_set():
+                        raise RuntimeError('用户已取消下载。')
+                    existing = part_path.stat().st_size if part_path.is_file() else 0
+                    headers = {'User-Agent': f'Miraa-Assistant/{VERSION}'}
+                    if existing > 0:
+                        headers['Range'] = f'bytes={existing}-'
+                    req = urllib.request.Request(url, headers=headers)
+                    try:
+                        response = urllib.request.urlopen(req, timeout=25)
+                    except urllib.error.HTTPError as error:
+                        if existing and error.code == 416 and not restarted:
+                            error.close()
+                            part_path.unlink(missing_ok=True)
+                            restarted = True
+                            known_total = None
+                            continue
+                        raise
+                    with response as resp:
+                        status_code = getattr(resp, 'status', 200)
+                        content_len = resp.headers.get('Content-Length')
+                        declared_len = int(content_len.strip()) if content_len and content_len.strip().isdigit() else None
 
-                    if existing > 0 and status_code == 206:
-                        cr = resp.headers.get('Content-Range', '')
-                        match = re.fullmatch(r'bytes\s+(\d+)-(\d+)/(\d+|\*)', cr.strip(), re.I)
-                        if not match:
-                            raise ValueError('断点续传缺少有效 Content-Range，将重新下载。')
-                        range_start, range_end = int(match[1]), int(match[2])
-                        if range_start != existing or range_end < range_start:
-                            raise ValueError('断点续传偏移不一致，将重新下载。')
-                        expected_resp_bytes = range_end - range_start + 1
-                        if declared_len is not None and declared_len != expected_resp_bytes:
-                            raise ValueError('断点续传响应长度与 Content-Range 不一致。')
-                        mode = 'ab'
-                        downloaded = existing
-                        total = int(match[3]) if match[3].isdigit() else (existing + expected_resp_bytes)
-                    else:
-                        mode = 'wb'
-                        downloaded = 0
-                        expected_resp_bytes = declared_len
-                        total = declared_len or 0
+                        if status_code == 206:
+                            cr = resp.headers.get('Content-Range', '')
+                            match = re.fullmatch(r'bytes\s+(\d+)-(\d+)/(\d+|\*)', cr.strip(), re.I)
+                            if not match or match[3] == '*':
+                                raise ValueError('断点续传缺少有效 Content-Range，将重新下载。')
+                            range_start, range_end = int(match[1]), int(match[2])
+                            total = int(match[3])
+                            if (range_start != existing or not range_start <= range_end < total
+                                    or (known_total is not None and total != known_total)):
+                                part_path.unlink(missing_ok=True)
+                                raise ValueError('断点续传偏移不一致，将重新下载。')
+                            expected_resp_bytes = range_end - range_start + 1
+                            if declared_len is not None and declared_len != expected_resp_bytes:
+                                raise ValueError('断点续传响应长度与 Content-Range 不一致。')
+                            mode = 'ab'
+                            downloaded = existing
+                            known_total = total
+                        else:
+                            mode = 'wb'
+                            downloaded = 0
+                            expected_resp_bytes = declared_len
+                            total = declared_len or 0
 
-                    started = time.monotonic()
-                    received_this_resp = 0
-                    with part_path.open(mode) as stream:
-                        while True:
-                            if self.cancel_event.is_set():
-                                raise RuntimeError('用户已取消下载。')
-                            chunk = resp.read(256 * 1024)
-                            if not chunk:
-                                break
-                            stream.write(chunk)
-                            downloaded += len(chunk)
-                            received_this_resp += len(chunk)
-                            elapsed = max(0.05, time.monotonic() - started)
-                            speed = (received_this_resp / (1024 * 1024)) / elapsed
-                            if total > 0:
-                                file_frac = min(1.0, downloaded / total)
-                                overall = ((step_idx + base_frac + file_frac * weight) / total_steps) * 100
-                                msg = f'正在下载 {label}：{downloaded / (1024*1024):.1f} / {total / (1024*1024):.1f} MB（{file_frac * 100:.0f}% · {speed:.1f} MB/s）'
-                            else:
-                                overall = ((step_idx + base_frac) / total_steps) * 100
-                                msg = f'正在下载 {label}：{downloaded / (1024*1024):.1f} MB（{speed:.1f} MB/s）'
-                            with self.lock:
-                                self.progress = overall
-                                self.speed_mb = speed
-                                self.message = msg
+                        started = time.monotonic()
+                        received_this_resp = 0
+                        with part_path.open(mode) as stream:
+                            while True:
+                                if self.cancel_event.is_set():
+                                    raise RuntimeError('用户已取消下载。')
+                                chunk = resp.read(256 * 1024)
+                                if not chunk:
+                                    break
+                                stream.write(chunk)
+                                downloaded += len(chunk)
+                                received_this_resp += len(chunk)
+                                elapsed = max(0.05, time.monotonic() - started)
+                                speed = (received_this_resp / (1024 * 1024)) / elapsed
+                                if total > 0:
+                                    file_frac = min(1.0, downloaded / total)
+                                    overall = ((step_idx + base_frac + file_frac * weight) / total_steps) * 100
+                                    msg = f'正在下载 {label}：{downloaded / (1024*1024):.1f} / {total / (1024*1024):.1f} MB（{file_frac * 100:.0f}% · {speed:.1f} MB/s）'
+                                else:
+                                    overall = ((step_idx + base_frac) / total_steps) * 100
+                                    msg = f'正在下载 {label}：{downloaded / (1024*1024):.1f} MB（{speed:.1f} MB/s）'
+                                with self.lock:
+                                    self.progress = overall
+                                    self.speed_mb = speed
+                                    self.message = msg
 
-                if expected_resp_bytes is not None and received_this_resp != expected_resp_bytes:
-                    raise ValueError(f'下载被提前中断（声明 {expected_resp_bytes} 字节，实际仅接收 {received_this_resp} 字节）')
+                    if expected_resp_bytes is not None and received_this_resp != expected_resp_bytes:
+                        raise ValueError(f'下载被提前中断（声明 {expected_resp_bytes} 字节，实际仅接收 {received_this_resp} 字节）')
+                    # Some mirrors cap the size of a single Range response.
+                    if status_code != 206 or downloaded == total:
+                        break
+
                 actual_size = part_path.stat().st_size
+                if total and actual_size != total:
+                    raise ValueError(f'下载总长度不一致（{actual_size}/{total} 字节）')
                 if min_bytes and actual_size < min_bytes:
                     raise ValueError(f'下载文件过小（{actual_size} 字节），换用下一个源重试')
                 if expected_sha256:
@@ -985,20 +1017,23 @@ class DependencyInstaller:
         if comp == 'whisper_model':
             target_dir = models_root / 'faster_whisper' / 'medium'
             target_dir.mkdir(parents=True, exist_ok=True)
-            weights = [0.005, 0.005, 0.005, 0.985]
+            stage = target_dir.parent / '.medium-downloading'
+            replacements = {}
             base = 0.0
-            for (filename, min_sz), w in zip(WHISPER_FILES, weights):
+            for (filename, min_sz), weight in zip(WHISPER_FILES, (0.005, 0.005, 0.005, 0.985)):
                 dest = target_dir / filename
                 if dest.is_file() and dest.stat().st_size >= min_sz and not force:
                     self._log(f'跳过已完整的 {filename}')
-                    base += w
-                    continue
-                if force and dest.is_file():
-                    dest.unlink(missing_ok=True)
-                urls = [(name, root + filename) for name, root in profile['whisper']]
-                self._download_with_mirrors(urls, dest, min_bytes=min_sz, label=f'Whisper/{filename}',
-                                            step_idx=step_idx, total_steps=total_steps, weight=w, base_frac=base)
-                base += w
+                else:
+                    urls = [(name, root + filename) for name, root in profile['whisper']]
+                    staged = stage / filename
+                    self._download_with_mirrors(urls, staged, min_bytes=min_sz, label=f'Whisper/{filename}',
+                                                step_idx=step_idx, total_steps=total_steps, weight=weight, base_frac=base)
+                    replacements[staged] = dest
+                base += weight
+            if self.cancel_event.is_set():
+                raise RuntimeError('用户已取消下载。')
+            publish_files(replacements)
             return
 
         if comp == 'demucs_model':
@@ -1006,14 +1041,17 @@ class DependencyInstaller:
             if dest.is_file() and dest.stat().st_size >= DEMUCS_MIN_BYTES and not force:
                 self._log('Demucs 模型已完整，跳过下载。')
                 return
-            if force and dest.is_file():
-                dest.unlink(missing_ok=True)
-            self._download_with_mirrors(profile['demucs'], dest, min_bytes=DEMUCS_MIN_BYTES,
+            staged = dest.with_suffix('.installing')
+            self._download_with_mirrors(profile['demucs'], staged, min_bytes=DEMUCS_MIN_BYTES,
                                         label='HTDemucs 人声分离模型', step_idx=step_idx, total_steps=total_steps)
-            sha = hashlib.sha256(dest.read_bytes()).hexdigest()
+            with staged.open('rb') as stream:
+                sha = hashlib.file_digest(stream, 'sha256').hexdigest()
             if not sha.startswith(DEMUCS_SHA_PREFIX):
-                dest.unlink(missing_ok=True)
-                raise RuntimeError(f'Demucs 模型 SHA256 校验失败（{sha[:12]}），已自动删除。')
+                staged.unlink(missing_ok=True)
+                raise RuntimeError(f'Demucs 模型 SHA256 校验失败（{sha[:12]}），已删除本次下载。')
+            if self.cancel_event.is_set():
+                raise RuntimeError('用户已取消下载。')
+            staged.replace(dest)
             return
 
         if comp == 'ffmpeg':
