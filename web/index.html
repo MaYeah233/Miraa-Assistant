@@ -519,6 +519,17 @@ input[readonly] {
   cursor: pointer;
 }
 
+#updateStatus { flex: 1 1 190px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#updateStatus.error { color: var(--danger-text); }
+#updateNotes { text-decoration: none; }
+#installUpdate[hidden] { display: none; }
+#updateProgress {
+  border: 1px solid var(--item-border); border-radius: 20px; background: var(--card);
+  color: var(--text); width: min(410px, 90vw); padding: 24px;
+}
+#updateProgress::backdrop { background: rgba(15, 22, 12, .45); }
+#updateProgress p { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin: 10px 0 0; }
+
 .log-box {
   background: var(--log-bg);
   border: 1px solid var(--item-border);
@@ -1037,7 +1048,7 @@ input[readonly] {
       <section class="page" id="page-advanced">
         <div class="page-header">
           <h1 class="page-title">高级</h1>
-          <p class="page-hint">检查运行组件、调整处理选项和投送网络，也可以手动搭配文件直接投送。</p>
+          <p class="page-hint">检查软件更新和运行组件，调整处理选项、投送网络或手动配对文件。</p>
         </div>
 
         <div class="section-label">初始化与环境检查</div>
@@ -1083,6 +1094,21 @@ input[readonly] {
             </div>
             <div class="dep-list" id="depList"></div>
           </div>
+        </div>
+
+        <div class="section-label">软件更新</div>
+        <div class="card" id="updateCard">
+          <div class="btn-row" style="margin-bottom:8px">
+            <span class="badge ok" id="currentVersion"></span>
+            <span id="updateStatus" role="status">尚未检查更新</span>
+            <a class="btn sm" id="updateNotes" href="https://github.com/MaYeah233/Miraa-Assistant/releases" target="_blank" rel="noopener noreferrer">更新日志 ↗</a>
+            <button class="btn sm" id="checkUpdate">检查更新</button>
+            <button class="btn sm primary" id="installUpdate" hidden>下载并重启</button>
+          </div>
+          <label class="toggle-row">
+            <input type="checkbox" id="autoUpdateCheck">
+            <span>启动时自动检查更新（仅检查，安装前会询问）</span>
+          </label>
         </div>
 
         <div class="section-label">处理设置</div>
@@ -1263,6 +1289,11 @@ input[readonly] {
   </div>
 </div>
 
+<dialog id="updateProgress" aria-labelledby="updateHeading">
+  <strong id="updateHeading">正在更新 Miraa 助手</strong>
+  <p id="updateProgressText" role="status">正在下载并校验程序文件…</p>
+  <p>助手将自动重启，请保持此页面和启动窗口打开。若启动失败，将尝试恢复原版本。</p>
+</dialog>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1370,9 +1401,97 @@ function collectSettings() {
 
 let lastJobs = '', lastLibrary = '', lastManual = '';
 
+let updateRequest = false;
+let updateStarted = 0;
+let announcedVersion = '';
+
+function renderUpdate(next) {
+  const u = next.update;
+  const available = u.phase === 'available';
+  const installing = ['installing', 'restarting'].includes(u.phase);
+  const busy = next.processing || next.sharing || next.sharing_preparing || next.installer?.active;
+  const pending = next.jobs.some(job => job.status !== '完成');
+  const status = $('updateStatus');
+  const modal = $('updateProgress');
+  const checkbox = $('autoUpdateCheck');
+  $('currentVersion').textContent = '当前 v' + next.version;
+  if (!checkbox.disabled) checkbox.checked = next.settings.check_updates;
+  $('checkUpdate').disabled = updateRequest || installing || u.phase === 'checking';
+  $('checkUpdate').textContent = u.phase === 'checking' ? '检查中…' : '检查更新';
+  $('installUpdate').hidden = !available;
+  $('installUpdate').disabled = updateRequest || busy || pending;
+  $('updateNotes').href = 'https://github.com/MaYeah233/Miraa-Assistant/releases' +
+    (u.version ? '/tag/v' + u.version : '');
+  let text = '尚未检查更新';
+  if (u.result === 'updated') text = '已成功更新并重启';
+  if (u.result === 'rollback') text = '新版启动失败，已恢复原版本';
+  if (u.phase === 'current') text = '已是最新版本';
+  if (u.phase === 'checking') text = '正在从 GitHub 获取正式版本…';
+  if (available) {
+    text = `发现 v${u.version} · ${Math.ceil(u.size / 1024)} KB`;
+    if (busy) text += ' · 请等待任务结束或停止投送';
+    else if (pending) text += ' · 请先处理或移除队列中未完成的任务';
+    if (announcedVersion !== u.version && currentPage !== 'advanced') {
+      showToast('发现新版本 v' + u.version + '，可在「高级」中查看');
+    }
+    announcedVersion = u.version;
+  }
+  if (installing) {
+    text = u.phase === 'installing' ? '正在下载并校验更新包…' : '正在重启，等待本地服务恢复…';
+    if (!modal.open) modal.showModal();
+    $('updateProgressText').textContent = text;
+    if (!updateStarted) updateStarted = Date.now();
+  } else if (modal.open && !updateRequest) {
+    modal.close();
+    updateStarted = 0;
+  }
+  status.textContent = u.error || text;
+  status.classList.toggle('error', !!u.error || u.result === 'rollback');
+}
+
+$('updateProgress').oncancel = event => event.preventDefault();
+$('autoUpdateCheck').onchange = async event => {
+  const box = event.target;
+  box.disabled = true;
+  try {
+    renderState(await api('/api/update/preference', {enabled: box.checked}));
+    showToast(box.checked ? '已开启启动时检查更新' : '已关闭自动检查');
+  } catch (e) {
+    box.checked = state.settings.check_updates;
+    showToast(e.message, true);
+  } finally { box.disabled = false; }
+};
+
+async function updateAction(install) {
+  if (updateRequest) return;
+  const version = state.update.version;
+  if (install) {
+    if (settingsDirty || reviewEditor.hasChanges() || editingQueue) {
+      return showToast('请先保存设置和校对，等待当前操作完成。', true);
+    }
+    if (!confirm(`安装 v${version} 并重启助手？\n设置、模型、投送列表和已生成的文件会保留，未提交的输入将清空。`)) return;
+  }
+  updateRequest = true;
+  renderUpdate(state);
+  try {
+    const next = install ? await api('/api/update/install', {version}) : await api('/api/update/check', {});
+    renderState(next);
+  } catch (e) { showToast(e.message, true); }
+  finally { updateRequest = false; renderUpdate(state); }
+}
+
+$('checkUpdate').onclick = () => updateAction(false);
+$('installUpdate').onclick = () => updateAction(true);
+
 function renderState(next) {
   if (!next) return;
+  if (state && state.pid !== next.pid && (updateStarted || next.update?.result)) {
+    sessionStorage.setItem('miraa_updated', '1');
+    location.reload();
+    return;
+  }
   state = next;
+  renderUpdate(next);
   $('versionLabel').textContent = `v${next.version}`;
 
   // Live indicator
@@ -2282,6 +2401,10 @@ $('shutdownBtn').onclick = async () => {
 // Init
 applyTheme(localStorage.getItem('miraa_theme') || 'auto');
 window.addEventListener('DOMContentLoaded', () => {
+  if (sessionStorage.getItem('miraa_updated')) {
+    sessionStorage.removeItem('miraa_updated');
+    switchPage('advanced');
+  }
   api('/api/state').then(s => { renderState(s); loadInitStatus(true); }).catch(e => showToast('无法连接本地服务：' + e.message, true));
 });
 let wasInstalling = false;
@@ -2291,7 +2414,11 @@ setInterval(() => {
     const active = !!s.installer?.active;
     if (wasInstalling && !active) loadInitStatus(false, true);
     wasInstalling = active;
-  }).catch(() => {});
+  }).catch(() => {
+    if (updateStarted && Date.now() - updateStarted > 120000) {
+      $('updateProgressText').textContent = '暂时无法连接助手。请查看启动窗口的提示，若已退出，请双击启动脚本重新打开。';
+    }
+  });
 }, 1000);
 setInterval(() => {
   if (currentPage === 'transfer') api('/api/library/refresh', {}).then(renderState).catch(() => {});

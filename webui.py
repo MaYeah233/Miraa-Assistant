@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 import webbrowser
 
+import app_update
 from dependency_manager import (
     DependencyError,
     DependencyInstaller,
@@ -62,7 +63,7 @@ def sanitize_filename(name):
 
 
 class WebController:
-    def __init__(self, on_shutdown=None):
+    def __init__(self, on_shutdown=None, update_result=None):
         self.on_shutdown = on_shutdown
         self.lock = threading.RLock()
         self.dialog_lock = threading.Lock()
@@ -106,6 +107,10 @@ class WebController:
         self.address_user_chosen = bool(self.selected_address)
         self.logs = []
         self.closing = False
+        self.active_writes = 0
+        self.available_release = None
+        self.pending_update = None
+        self.update = {'phase': 'idle', 'result': update_result}
         self.last_dep_error = None
         self.init_cache = None
         self.installer = DependencyInstaller(
@@ -118,6 +123,62 @@ class WebController:
         self.refresh_network()
         self.refresh_library()
         self.refresh_init_status()
+        if self.settings.get('check_updates') is True and not update_result:
+            self.check_updates()
+
+    def check_updates(self):
+        with self.lock:
+            if self.closing or self.update['phase'] in ('checking', 'installing'):
+                raise ValueError('请等待当前操作完成。')
+            self.available_release = None
+            self.update = {'phase': 'checking'}
+
+        def check():
+            try:
+                release = app_update.latest()
+                with self.lock:
+                    self.available_release = release if release.newer() else None
+                    self.update = {'phase': 'available' if release.newer() else 'current',
+                                   'version': release.version, 'size': release.size}
+            except Exception as error:
+                with self.lock:
+                    self.update = {'phase': 'error', 'error': f'检查失败，请稍后重试。{error}'}
+
+        threading.Thread(target=check, daemon=True).start()
+        return self.get_state()
+
+    def install_update(self, version):
+        with self.lock:
+            release = self.available_release
+            if (self.closing or self.update['phase'] != 'available' or not release
+                    or version != release.version or not release.newer()):
+                raise ValueError('请重新检查更新并确认版本。')
+            if (self.active_writes or self.processing or self.server or self.sharing_preparing
+                    or self.installer.get_state()['active']):
+                raise ValueError('请先完成当前操作、停止投送并等待依赖安装结束。')
+            if any(job['status'] != '完成' for job in self.jobs):
+                raise ValueError('请先处理或移除未完成的队列任务，避免重启后丢失。')
+            if (BASE / '.git').exists():
+                raise ValueError('当前目录是 Git 工作区，请用 Git 更新以保留本地改动。')
+            if not self.on_shutdown:
+                raise ValueError('当前启动方式不支持自动重启。')
+            self.update = {**self.update, 'phase': 'installing', 'error': ''}
+
+        def prepare():
+            try:
+                files = app_update.download(release)
+            except Exception as error:
+                with self.lock:
+                    self.update.update(phase='available', error=f'更新未安装，请重试。{error}')
+                return
+            with self.lock:
+                self.pending_update = (release.version, files)
+                self.closing = True
+                self.update['phase'] = 'restarting'
+            self.on_shutdown()
+
+        threading.Thread(target=prepare, daemon=True).start()
+        return self.get_state()
 
     def _get_settings_snapshot(self):
         with self.lock:
@@ -214,11 +275,14 @@ class WebController:
         with self.lock:
             return {
                 'version': VERSION,
+                'pid': os.getpid(),
+                'update': dict(self.update),
                 'settings': {
                     'device_name': self.settings.get('device_name', 'Miraa助手'),
                     'address': self.selected_address,
                     'copy_video': bool(self.settings.get('copy_video', True)),
                     'mode': self.settings.get('mode', 'song'),
+                    'check_updates': self.settings.get('check_updates') is True,
                 },
                 'addresses': [{'label': label, 'address': addr} for label, addr in self.addresses],
                 'jobs': [dict(job) for job in self.jobs],
@@ -848,6 +912,18 @@ class WebController:
         raise ValueError('找不到已完成的素材，请刷新列表。')
 
     def handle_api(self, method, path, query, payload):
+        if method == 'POST' and path == '/api/update/check':
+            return 200, self.check_updates()
+        if method == 'POST' and path == '/api/update/install':
+            return 200, self.install_update(payload.get('version'))
+        if method == 'POST' and path == '/api/update/preference':
+            enabled = payload.get('enabled')
+            if not isinstance(enabled, bool):
+                raise ValueError('请选择是否自动检查更新。')
+            with self.lock:
+                save_settings({**self.settings, 'check_updates': enabled})
+                self.settings['check_updates'] = enabled
+            return 200, self.get_state()
         if method == 'GET' and path == '/api/review':
             folder = self.review_folder(query['id'][0])
             return 200, Review(folder).view(self._get_settings_snapshot())
@@ -961,7 +1037,7 @@ def _is_valid_local_origin(url_value, expected_port):
     return parsed.scheme == 'http' and name in ('127.0.0.1', 'localhost', '::1') and port == expected_port
 
 
-def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT):
+def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT, *, strict_port=False):
     html_path = BASE / 'web' / 'index.html'
     api_token = secrets.token_urlsafe(24)
 
@@ -974,6 +1050,8 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT):
         def send_json(self, status, data):
             body = json.dumps(data, ensure_ascii=False).encode('utf-8')
             self.send_response(status)
+            if controller.closing:
+                self.send_header('Connection', 'close')
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
@@ -1087,6 +1165,21 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT):
             is_upload_stream = parsed.path == '/api/upload-stream'
             if not self._check_origin_and_host(require_token=True, require_json=not is_upload_stream):
                 return
+            # Serialize the start of an update against writes, including streaming uploads.
+            if parsed.path == '/api/update/install':
+                return self._post(parsed, is_upload_stream)
+            with controller.lock:
+                if controller.closing or controller.update['phase'] == 'installing':
+                    self.close_connection = True
+                    return self.send_json(409, {'error': '助手正在更新或退出，请稍候。'})
+                controller.active_writes += 1
+            try:
+                return self._post(parsed, is_upload_stream)
+            finally:
+                with controller.lock:
+                    controller.active_writes -= 1
+
+        def _post(self, parsed, is_upload_stream):
             if is_upload_stream:
                 target = None
                 try:
@@ -1141,6 +1234,8 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT):
     try:
         server = ThreadingHTTPServer((host, port), Handler)
     except OSError:
+        if strict_port:
+            raise
         server = ThreadingHTTPServer((host, 0), Handler)
     server.daemon_threads = True
     server.api_token = api_token
@@ -1182,7 +1277,9 @@ def open_browser(url):
 
 def main():
     no_browser = '--no-browser' in sys.argv
-    active_url = existing_webui_url()
+    restart_port = int(os.environ.pop('MIRAA_RESTART_PORT', 0))
+    result = os.environ.pop('MIRAA_UPDATE_RESULT', None)
+    active_url = None if restart_port else existing_webui_url()
     if active_url:
         if sys.stdout is not None:
             print(f'Miraa助手已在运行：{active_url}', flush=True)
@@ -1199,8 +1296,8 @@ def main():
         if server_ref['server']:
             server_ref['server'].shutdown()
 
-    controller = WebController(on_shutdown=trigger_shutdown)
-    server = create_server(controller, host='127.0.0.1', port=DEFAULT_PORT)
+    controller = WebController(on_shutdown=trigger_shutdown, update_result=result)
+    server = create_server(controller, port=restart_port or DEFAULT_PORT, strict_port=bool(restart_port))
     server_ref['server'] = server
     url = f'http://127.0.0.1:{server.server_port}'
     url_file = BASE / 'logs' / 'webui_url.txt'
@@ -1210,7 +1307,7 @@ def main():
         if hasattr(sys.stdout, 'reconfigure'):
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')
         print(f'Miraa助手 WebUI 已启动：{url}', flush=True)
-        print('浏览器将自动打开；如需退出可在网页左下角点击“退出助手”或直接关闭此窗口。', flush=True)
+        print('如需退出，可在网页左下角点击“退出助手”或直接关闭此窗口。', flush=True)
 
     if not no_browser:
         threading.Timer(0.35, lambda: open_browser(url)).start()
@@ -1226,6 +1323,9 @@ def main():
                 url_file.unlink()
         except OSError:
             pass
+
+    if controller.pending_update:
+        app_update.install(BASE, server.server_port, *controller.pending_update)
 
 
 if __name__ == '__main__':

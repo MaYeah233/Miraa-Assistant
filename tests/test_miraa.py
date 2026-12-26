@@ -226,6 +226,28 @@ class QueueUI(unittest.TestCase):
             self.assertTrue(response.value.ok, response.value.text())
         self.assertEqual([Path(job["video"]).name for job in captured], ["A.mp4"])
 
+    def test_optional_updates_are_in_advanced_and_install_needs_consent(self):
+        import app_update
+        page = self.page
+        page.locator('[data-page=advanced]').click()
+        self.assertFalse(page.locator('#autoUpdateCheck').is_checked())
+        with page.expect_response('**/api/update/preference'):
+            page.locator('#autoUpdateCheck').check()
+        page.wait_for_function('state.settings.check_updates === true')
+        self.assertTrue(runtime_config.load_settings()['check_updates'])
+        with patch.object(app_update, 'latest', return_value=app_update.Release('99.2.0', 4096, 'a' * 64)), \
+             patch.object(app_update, 'download') as download:
+            page.locator('#checkUpdate').click()
+            page.locator('#installUpdate').wait_for()
+            self.assertIn('v99.2.0 · 4 KB', page.locator('#updateStatus').inner_text())
+            self.assertTrue(page.locator('#updateNotes').get_attribute('href').endswith('/tag/v99.2.0'))
+            page.once('dialog', lambda dialog: dialog.dismiss())
+            page.locator('#installUpdate').click()
+            download.assert_not_called()
+            self.assertEqual(self.controller.update['phase'], 'available')
+        page.locator('[data-page=process]').click()
+        self.assertTrue(page.locator('#processDropBanner').is_visible())
+
     def test_optional_review_from_queue_and_reopen_in_transfer(self):
         from tests.test_review import make_package
         from review import Review

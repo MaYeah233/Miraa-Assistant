@@ -414,5 +414,5 @@ const reviewEditor = (() => {
       event.returnValue = '';
     }
   });
-  return {button, pause, canDiscard};
+  return {button, pause, canDiscard, hasChanges: () => dirty || saving};
 })();

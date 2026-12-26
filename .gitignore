@@ -30,3 +30,8 @@ desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Portable release builds and transient update files
+dist/
+.update-*/
+.rollback-*/

@@ -14,7 +14,9 @@
 
 把电脑上的日语视频与字幕对齐成**逐词时间轴**，或者直接把电脑上的视频和现成字幕通过局域网传给手机端 Miraa。
 
-[功能介绍](#features) ｜ [界面预览](#screenshots) ｜ [快速开始](#quickstart) ｜ [字幕格式](#subtitles) ｜ [常见问题](#faq) ｜ [声明与协议](#disclaimer)
+[![下载 Windows x64 便携版](https://img.shields.io/badge/下载最新版-Windows%20x64-4b673b?style=for-the-badge&logo=windows)](https://github.com/MaYeah233/Miraa-Assistant/releases/latest/download/Miraa-Assistant-win-x64.zip)
+
+[更新日志与历史版本](https://github.com/MaYeah233/Miraa-Assistant/releases) ｜ [如何升级](#updates) ｜ [功能介绍](#features) ｜ [界面预览](#screenshots) ｜ [快速开始](#quickstart) ｜ [字幕格式](#subtitles) ｜ [常见问题](#faq) ｜ [声明与协议](#disclaimer)
 
 </div>
 
@@ -35,7 +37,7 @@
 - **制作日语逐词字幕 + 中文同步**：拖入视频/音频和双语或单语字幕，自动完成音频解码、人声分离（可选）、日语逐词对齐，并把中文字幕时间同步成逐句对应。
 - **可选的字幕校对与试听**。处理完成就能投送。需要调整时，在已完成任务或投送列表中点击「校对与试听」，直接修改词语、中文译文和时间轴。
 - **局域网直传手机端 Miraa**：兼容 Miraa 1.15.2 投送协议，同一 Wi-Fi 下手机打开「＋ → Miraa 投送」就能选中电脑并下载视频、逐词 JSON、中文字幕和封面，不用插数据线。
-- **源码包轻量、国内可直连安装**：仓库源码只有几百 KB，不塞大体积运行库。首次双击 `.bat` 自动拉取约 10 MB 的最小 Python 3.11 环境，再通过图形向导按需从国内镜像下载模型与运行库。
+- **轻量联网便携版**。程序和模型分开更新，支持在「高级」中按需检查新版。首次双击 `.bat` 自动拉取约 10 MB 的最小 Python 3.11 环境，再通过图形向导按需从国内镜像下载模型与运行库。
 
 ```mermaid
 flowchart LR
@@ -86,9 +88,9 @@ flowchart LR
 
 ## 🚀 快速开始
 
-### 方式 A：下载源码直接双击启动（推荐）
+### 方式 A · 下载 Windows 便携版（推荐）
 
-1. 下载本仓库（右上角 `Code → Download ZIP` 解压，或 `git clone` 到磁盘剩余空间充足的目录，例如 `D:\MiraaAssistant`）。
+1. 下载 [Miraa-Assistant-win-x64.zip](https://github.com/MaYeah233/Miraa-Assistant/releases/latest/download/Miraa-Assistant-win-x64.zip)，完整解压到可写且空间充足的文件夹，例如 `D:\MiraaAssistant`。
 2. 双击运行 **`启动Miraa助手.bat`**。
    - 第一次打开时如果目录里没有 `runtime\`，会自动从国内镜像下载约 **10 MB** 的 Python 3.11.9 嵌入式环境并装好 `pip`（遇到杀软/防火墙提示请放行）。
 3. 浏览器会自动打开 `http://127.0.0.1:18765`，弹出 **初始化向导** ：
@@ -114,6 +116,16 @@ python -X utf8 webui.py
 ```
 
 > 小提示：如果只用局域网投送功能，`pip install` 只需要装前 3 个库（`pycryptodome zeroconf ifaddr`）就行；非虚拟环境下用 `--user` 安装也可正常调用字幕处理子进程。
+
+<a id="updates"></a>
+
+### 如何升级
+
+- **便携版 v0.4.1 起**，在「高级 → 软件更新」点击「检查更新」，有正式新版时可查看日志和包大小。请先保存校对与设置、处理完队列并停止投送，然后确认「下载并重启」。更新过程中请保持启动窗口和网页打开。
+- **启动时自动检查**默认关闭，可随时开关，立即保存。开启后会在启动时请求 GitHub 的最新正式版信息。检查不会发送素材、自动安装或阻塞正常使用。
+- 安装前会校验 GitHub 提供的 SHA-256、包大小、文件路径与版本。只替换程序文件，在新版服务启动成功前保留旧文件备份。替换或启动失败会尝试回滚。网络不可用时，可稍后重试或手动更新。
+- **v0.4.0 及旧版手动升级**，点击「退出助手」并备份重要数据。将新版 ZIP 解压到临时目录，把新版启动脚本所在文件夹里的**全部内容**复制到旧版启动脚本所在目录，合并文件夹并替换同名文件。保留 `settings.json`、`advanced_queue.json`、`runtime/`、`bin/`、`models/`、`cache/`、`logs/` 和 `output/`。重新启动后按需补齐缺失组件。
+- 通过 Git 克隆的工作区请使用 Git 更新，内置更新器会避免覆盖本地代码。
 
 ### 按需校对和试听
 
@@ -205,6 +217,14 @@ python -m unittest discover -v
 ```
 
 如已安装 Chromium，可用环境变量 `MIRAA_CHROMIUM` 指向可执行文件并省略浏览器安装步骤。
+
+### 发布新版本
+
+1. 修改 `engine/__init__.py` 中的三段式 `VERSION`，例如 `0.4.2`。可选写入 `releases/v0.4.2.md` 作为发行说明。新增程序文件时同步维护 `app_update.py` 的 `PROGRAM_FILES`。
+2. 本地执行 `python -m scripts.build_release --tag v0.4.2`，在 `dist/` 中检查便携包和 SHA-256 校验文件。标签与程序版本不匹配时构建会中止。
+3. 将修改提交并合入 `main`，在对应的提交上运行 `git tag v0.4.2` 和 `git push origin v0.4.2`。
+4. [GitHub Actions](https://github.com/MaYeah233/Miraa-Assistant/actions/workflows/release.yml) 在 Windows 和 Linux 上测试，通过后自动创建带 ZIP 和校验文件的 Release 草稿。没有手写说明时，使用 GitHub 自动生成的说明。
+5. 在 [Releases](https://github.com/MaYeah233/Miraa-Assistant/releases) 核对附件与说明，发布正式版并设为 Latest。保持附件名 `Miraa-Assistant-win-x64.zip` 不变，顶部按钮和软件内更新会跟随正式版。
 
 ---
 

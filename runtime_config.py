@@ -21,6 +21,7 @@ DEFAULT_SETTINGS = {
     'custom_ffmpeg': '',
     'mirror_profile': 'auto_cn',
     'initialized': False,
+    'check_updates': False,
 }
 
 
