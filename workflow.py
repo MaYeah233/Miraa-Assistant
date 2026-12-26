@@ -5,7 +5,6 @@ import html
 import json
 import re
 import shutil
-import time
 import traceback
 import uuid
 
@@ -133,22 +132,14 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
             engine.check()
             media_hash = digest_file(job['video'])
             mode = job.get('mode') or settings.get('mode', 'song')
-            audio_start = time.perf_counter()
             audio = engine.audio(job['video'], mode, media_hash, job_id)
-            audio_time = time.perf_counter() - audio_start
             # The archive SRT contains decoded text. Parsing it again strips literal <...>.
             validate_cues(jp, len(audio) / 16000)
             original_text = [cue['text'] for cue in jp]
-            align_start = time.perf_counter()
             segments = engine.align(audio, jp, job_id)
-            inference = {**(getattr(engine, 'device_report', None) or {}),
-                         'requested': settings.get('device', 'cpu'),
-                         'audio_seconds': round(audio_time, 3),
-                         'alignment_seconds': round(time.perf_counter() - align_start, 3)}
-            row['inference'] = inference
             if [s['text'] for s in segments] != original_text:
                 raise ValueError('对齐结果与输入日语原文不符，已停止导出。')
-            native = make_native(segments, {'inference': inference, 'source_text_preserved': True, 'mode': mode, 'audio_sha256': media_hash,
+            native = make_native(segments, {'source_text_preserved': True, 'mode': mode, 'audio_sha256': media_hash,
                 'alignment_subtitle_sha256': digest_file(primary), 'machine_estimated_timing': True,
                 'method': 'htdemucs vocals + sentence-bounded stable-ts medium' if mode == 'song' else 'sentence-bounded stable-ts medium'})
             native_path = folder / '日语逐词.json'
@@ -178,11 +169,11 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
                        fragments=len(native['output']['word_timestamps']), video_sha256=media_hash,
                        duration=len(audio) / 16000, mode=mode, review_flags=native['local_alignment']['review_flags'])
             write_json(folder / 'material.json', row)
-            report_job = {'id': job_id, 'status': 'complete', 'inference': inference, 'media': str(folder / video_entry) if not Path(video_entry).is_absolute() else video_entry,
+            report_job = {'id': job_id, 'status': 'complete', 'media': str(folder / video_entry) if not Path(video_entry).is_absolute() else video_entry,
                           'json': str(native_path), 'japanese_srt': str(folder / '日语.srt'),
                           'chinese_srt': str(folder / '中文.srt') if cn else None, 'directory': str(folder)}
             write_json(folder / '处理报告.json', {'tool_version': VERSION, 'status': 'complete', 'jobs': [report_job]})
-            emit('complete', job=job_id, output=str(folder), inference=inference, lines=len(jp), fragments=row['fragments'])
+            emit('complete', job=job_id, output=str(folder), lines=len(jp), fragments=row['fragments'])
         except Cancelled:
             row.update(status='cancelled')
             write_json(folder / 'material.json', row)

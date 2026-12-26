@@ -1,4 +1,6 @@
 """Miraa assistant WebUI server and local API controller."""
+from collections import OrderedDict
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -6,6 +8,7 @@ import base64
 import ctypes
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -30,9 +33,8 @@ from dependency_manager import (
     sync_active_ffmpeg,
 )
 from drop_protocol import DropServer, Material, network_addresses
-from engine import devices
 from library import report_items, scan_library
-from review import Review
+from review import MEDIA_TYPES, Review
 from runtime_config import load_settings, save_settings
 from workflow import BASE, VERSION, input_tracks, now, read_json, write_json
 
@@ -48,7 +50,7 @@ JSON_TYPES = [('原生逐词字幕', '*.json'), ('所有文件', '*.*')]
 SRT_TYPES = [('中文 SRT', '*.srt'), ('所有文件', '*.*')]
 REPORT_TYPES = [('处理报告', '*.json'), ('所有文件', '*.*')]
 FFMPEG_TYPES = [('FFmpeg 可执行文件', 'ffmpeg.exe'), ('可执行文件', '*.exe'), ('所有文件', '*.*')]
-PTH_TYPES = [('模型权重文件', '*.th *.pt *.pth'), ('所有文件', '*.*')]
+PTH_TYPES = [('Demucs 权重文件', '*.th *.pt *.pth'), ('所有文件', '*.*')]
 
 
 def clean_path_str(value):
@@ -69,6 +71,7 @@ class WebController:
         self.lock = threading.RLock()
         self.dialog_lock = threading.Lock()
         self.log_lock = threading.Lock()
+        self.media_tickets = OrderedDict()
 
         self.settings = load_settings()
         sync_active_ffmpeg(self.settings)
@@ -114,7 +117,6 @@ class WebController:
         self.update = {'phase': 'idle', 'result': update_result}
         self.last_dep_error = None
         self.init_cache = None
-        self.probing_devices = False
         self.installer = DependencyInstaller(
             self._get_settings_snapshot,
             on_complete=self._on_install_complete,
@@ -125,7 +127,7 @@ class WebController:
         self.refresh_network()
         self.refresh_library()
         # The page requests /api/init/status after rendering. Don't block startup
-        # on importing the entire inference stack or probe GPUs at launch.
+        # on importing the entire inference stack at launch.
         if self.settings.get('check_updates') is True and not update_result:
             self.check_updates()
 
@@ -208,11 +210,6 @@ class WebController:
         status['should_open_wizard'] = (not has_config) or (not initialized)
         status['custom_ffmpeg'] = custom_ffmpeg
         status['installer'] = self.installer.get_state()
-        status['accelerators'] = {
-            key: (devices.overlay_path(key) / 'torch' / '__init__.py').is_file()
-            for key in devices.GPU_TYPES
-        }
-        status['can_install_accelerators'] = sys.platform == 'win32' and sys.maxsize > 2**32
         with self.lock:
             if by_id['ffmpeg']['ok']:
                 self.settings['ffmpeg'] = by_id['ffmpeg']['path']
@@ -291,8 +288,6 @@ class WebController:
                     'address': self.selected_address,
                     'copy_video': bool(self.settings.get('copy_video', True)),
                     'mode': self.settings.get('mode', 'song'),
-                    'device': self.settings['device'],
-                    'alignment_model': self.settings['alignment_model'],
                     'check_updates': self.settings.get('check_updates') is True,
                 },
                 'addresses': [{'label': label, 'address': addr} for label, addr in self.addresses],
@@ -344,13 +339,6 @@ class WebController:
 
     def _apply_settings(self, payload, persist=True):
         with self.lock:
-            if 'device' in payload and payload['device'] not in devices.DEVICE_CHOICES:
-                raise ValueError('请选择可用的计算设备。')
-            if 'alignment_model' in payload and payload['alignment_model'] not in devices.MODEL_CHOICES:
-                raise ValueError('请选择可用的对齐模型。')
-            for key in ('device', 'alignment_model'):
-                if key in payload:
-                    self.settings[key] = payload[key]
             if 'device_name' in payload:
                 self.settings['device_name'] = str(payload['device_name']).strip() or 'Miraa助手'
             if 'copy_video' in payload:
@@ -419,8 +407,8 @@ class WebController:
         with self.lock:
             if self.processing:
                 raise ValueError('已有处理任务正在运行。')
-            if self.probing_devices or self.installer.get_state()['active']:
-                raise ValueError('请等待硬件检测或依赖安装完成。')
+            if self.installer.get_state()['active']:
+                raise ValueError('请等待依赖安装完成。')
             pending = [job for job in self.jobs if job['status'] not in ('完成',)]
             if not pending:
                 raise ValueError('请添加视频和字幕。已完成的任务可移除后重新添加。')
@@ -431,7 +419,7 @@ class WebController:
             manifest = BASE / 'logs' / (token + '.json')
             write_json(manifest, {
                 'jobs': pending,
-                'settings': {**self.settings, 'refresh_vocals': payload.get('refresh_vocals') is True},
+                'settings': self.settings,
                 'output': str(self.output),
                 'cancel_file': str(cancel_file),
             })
@@ -479,10 +467,7 @@ class WebController:
         should_refresh = False
         with self.lock:
             job = next((item for item in self.jobs if item['id'] == event.get('job')), None)
-            if kind == 'device':
-                self.status = event.get('message', '')
-                self.note(self.status)
-            elif kind in ('started', 'progress'):
+            if kind in ('started', 'progress'):
                 msg = event.get('message', '处理中')
                 self.status = msg
                 if job:
@@ -493,7 +478,6 @@ class WebController:
                 if job:
                     job['status'] = '完成'
                     job['output'] = event.get('output', '')
-                    job['inference'] = event.get('inference', {})
                 self.status = '已保存：' + event.get('output', '')
                 should_refresh = True
             elif kind in ('failed', 'cancelled'):
@@ -525,7 +509,7 @@ class WebController:
                     self.status = dep_err.message
             elif kind == 'finished':
                 if event.get('status') == 'complete':
-                    self.status = f'已完成 {event.get("successes", 0)} 项。可直接投送，也可以在队列中校对。'
+                    self.status = f'已完成 {event.get("successes", 0)} 项。可直接投送，也可以前往“试听”校对。'
                     self.progress = 100.0
                 else:
                     self.status = '已结束处理；未完成的任务可查看结果目录中的说明。'
@@ -935,18 +919,30 @@ class WebController:
                     return item['directory']
         raise ValueError('找不到已完成的素材，请刷新列表。')
 
+    def _media_url(self, item_id, source, path):
+        # The browser cannot attach our API header to media requests. Give it only
+        # a random capability for this one source in the current local session.
+        ticket = secrets.token_urlsafe(32)
+        identity = _file_identity(path.stat())
+        with self.lock:
+            self.media_tickets[ticket] = (item_id, source, path, identity)
+            if len(self.media_tickets) > 512:
+                self.media_tickets.popitem(last=False)
+        return '/api/review/media?ticket=' + ticket
+
+    def resolve_media(self, ticket):
+        with self.lock:
+            item_id, source, path, identity = self.media_tickets[ticket]
+            self.media_tickets.move_to_end(ticket)
+        # Recheck completion and the manifest even for a previously issued ticket.
+        review = Review(self.review_folder(item_id), audio_only=True)
+        settings = self._get_settings_snapshot()
+        current = review.vocals_file(settings) if source == 'vocals' else review.video
+        if current != path:
+            raise ValueError('素材已变化，请重新打开。')
+        return review, settings, source, path, identity
+
     def handle_api(self, method, path, query, payload):
-        if method == 'POST' and path == '/api/devices/probe':
-            with self.lock:
-                if self.probing_devices or self.processing or self.installer.get_state()['active']:
-                    raise ValueError('请等待当前处理、检测或安装完成。')
-                self.probing_devices = True
-                settings = dict(self.settings)
-            try:
-                return 200, {key: devices.probe(settings, key) for key in devices.GPU_TYPES}
-            finally:
-                with self.lock:
-                    self.probing_devices = False
         if method == 'POST' and path == '/api/update/check':
             return 200, self.check_updates()
         if method == 'POST' and path == '/api/update/install':
@@ -960,8 +956,17 @@ class WebController:
                 self.settings['check_updates'] = enabled
             return 200, self.get_state()
         if method == 'GET' and path == '/api/review':
-            folder = self.review_folder(query['id'][0])
-            return 200, Review(folder).view(self._get_settings_snapshot())
+            item_id = query['id'][0]
+            review = Review(self.review_folder(item_id))
+            settings = self._get_settings_snapshot()
+            result = review.view(settings)
+            result.update(media_kind=review.media_kind,
+                          media_url=self._media_url(item_id, 'original', review.video),
+                          fallback_url=self._media_url(item_id, 'fallback', review.video))
+            vocals = review.vocals_file(settings)
+            if vocals:
+                result['vocals_url'] = self._media_url(item_id, 'vocals', vocals)
+            return 200, result
         if method == 'POST' and path == '/api/review/save':
             with self.lock:
                 if self.server or self.sharing_preparing:
@@ -1032,8 +1037,8 @@ class WebController:
         if method == 'POST' and path == '/api/init/install':
             mirror = payload.get('mirror_profile') or self.settings.get('mirror_profile', 'auto_cn')
             with self.lock:
-                if self.processing or self.probing_devices:
-                    raise ValueError('请等待字幕处理或硬件检测完成。')
+                if self.processing:
+                    raise ValueError('请等待字幕处理完成。')
                 self.settings['mirror_profile'] = mirror
                 save_settings(self.settings)
                 inst = self.installer.start(
@@ -1048,6 +1053,26 @@ class WebController:
         if method == 'POST' and path == '/api/shutdown':
             return 200, self.shutdown()
         return 404, {'error': 'Not found'}
+
+
+def _file_identity(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def _byte_range(value, size):
+    """Return [start, stop) for a single HTTP byte range."""
+    match = re.fullmatch(r'bytes=([0-9]*)-([0-9]*)', value.strip(), re.I)
+    if not match:
+        raise ValueError
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        stop = min(size, int(last) + 1) if last else size
+    else:
+        start, stop = max(size - int(last), 0), size
+    if start >= stop:
+        raise ValueError
+    return start, stop
 
 
 def _is_valid_loopback_host(host_header, expected_port):
@@ -1081,6 +1106,13 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT, *, strict_por
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
 
+        def handle(self):
+            # A player may discard its keep-alive connection between range requests.
+            try:
+                super().handle()
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                self.close_connection = True
+
         def log_message(self, *args):
             pass
 
@@ -1094,7 +1126,8 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT, *, strict_por
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != 'HEAD':
+                self.wfile.write(body)
 
         def send_html(self, status, text):
             body = text.encode('utf-8')
@@ -1132,10 +1165,110 @@ def create_server(controller, host='127.0.0.1', port=DEFAULT_PORT, *, strict_por
                     return False
             return True
 
+        def _media_headers(self, status, mime, *, length=None, content_range=None):
+            self.send_response(status)
+            self.send_header('Content-Type', mime)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+            if length is None:
+                # A live transcode has no byte offsets. Seeking starts another stream.
+                self.send_header('Accept-Ranges', 'none')
+                self.send_header('Connection', 'close')
+                self.close_connection = True
+            else:
+                self.send_header('Accept-Ranges', 'bytes')
+                self.send_header('Content-Length', str(length))
+            if content_range:
+                self.send_header('Content-Range', content_range)
+            self.end_headers()
+
+        def _serve_file(self, stream, mime, size):
+            ranges = self.headers.get_all('Range')
+            start, stop, content_range = 0, size, None
+            if ranges:
+                try:
+                    start, stop = _byte_range(','.join(ranges), size)
+                except ValueError:
+                    return self._media_headers(416, mime, length=0, content_range=f'bytes */{size}')
+                content_range = f'bytes {start}-{stop - 1}/{size}'
+            self._media_headers(206 if ranges else 200, mime, length=stop-start, content_range=content_range)
+            if self.command == 'HEAD':
+                return
+            stream.seek(start)
+            remaining = stop - start
+            while remaining:
+                chunk = stream.read(min(256 * 1024, remaining))
+                if not chunk:
+                    self.close_connection = True
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
+        def _serve_transcode(self, review, settings, start):
+            mime = 'video/webm' if review.media_kind == 'video' else 'audio/mpeg'
+            if self.command == 'HEAD':
+                return self._media_headers(200, mime)
+            with closing(review.transcode(settings, start)) as chunks:
+                try:
+                    first = next(chunks)
+                except (OSError, StopIteration, KeyError):
+                    return self.send_json(422, {'error': '无法转码此媒体，请检查文件和 FFmpeg。'})
+                self._media_headers(200, mime)
+                self.wfile.write(first)
+                for chunk in chunks:
+                    self.wfile.write(chunk)
+
+        def _serve_media(self, query):
+            # A local alias or a different loopback port is still a different origin.
+            host = self.headers['Host'].lower()
+            try:
+                if self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin', 'none'):
+                    raise ValueError
+                for header in ('Origin', 'Referer'):
+                    value = self.headers.get(header)
+                    if value and urlsplit(value).netloc.lower() != host:
+                        raise ValueError
+                params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
+                ticket, = params.pop('ticket')
+                review, settings, source, path, identity = controller.resolve_media(ticket)
+                if params and (source != 'fallback' or set(params) != {'start'}):
+                    raise ValueError
+                stream = path.open('rb')
+            except (KeyError, ValueError, OSError, TypeError, AttributeError):
+                return self.send_json(403, {'error': '无效的媒体链接，请重新打开素材。'})
+            try:
+                with stream:
+                    stat = os.fstat(stream.fileno())
+                    if identity != _file_identity(stat):
+                        return self.send_json(403, {'error': '素材已变化，请重新打开。'})
+                    if source != 'fallback':
+                        return self._serve_file(stream, MEDIA_TYPES[path.suffix.lower()], stat.st_size)
+                try:
+                    start = float(params.get('start', ['0'])[0])
+                    if not math.isfinite(start) or start < 0 or (review.duration and start >= review.duration):
+                        raise ValueError
+                except (ValueError, TypeError):
+                    return self.send_json(400, {'error': '无效的播放位置。'})
+                self._serve_transcode(review, settings, start)
+            except OSError:
+                # Seeking and switching sources routinely abort an active response.
+                self.close_connection = True
+
+        def do_HEAD(self):
+            if not self._check_origin_and_host():
+                return
+            parsed = urlsplit(self.path)
+            if parsed.path == '/api/review/media':
+                return self._serve_media(parsed.query)
+            return self.send_json(404, {'error': 'Not found'})
+
         def do_GET(self):
             if not self._check_origin_and_host(require_token=False):
                 return
             parsed = urlsplit(self.path)
+            if parsed.path == '/api/review/media':
+                return self._serve_media(parsed.query)
             if parsed.path in ('/', '/index.html'):
                 if not html_path.is_file():
                     return self.send_json(500, {'error': '缺少前端页面文件 web/index.html'})

@@ -234,8 +234,7 @@ def make_native(segments, provenance):
             'no_speech_prob': 0.0, 'words': fixed})
     result = {'delayTime': 0, 'executionTime': 0, 'id': str(uuid.uuid4()), 'status': 'COMPLETED',
         'output': {'segments': native_segments, 'detected_language': 'ja', 'transcription': 'None',
-                   'translation': None, 'model': 'local-alignment',
-                   'device': provenance.get('inference', {}).get('alignment', 'cpu'),
+                   'translation': None, 'device': 'cpu', 'model': 'local-alignment',
                    'word_timestamps': [w for s in native_segments for w in s['words']],
                    'regrouped_word_timestamps': None},
         'local_alignment': {'tool_version': VERSION, **provenance,

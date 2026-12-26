@@ -549,15 +549,6 @@ input[readonly] {
 #updateProgress::backdrop { background: rgba(15, 22, 12, .45); }
 #updateProgress p { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin: 10px 0 0; }
 
-#acceleratorSetup { margin-top: 12px; border-top: 1px solid var(--item-border); padding-top: 12px; }
-#acceleratorSetup summary { font-size: 13px; font-weight: 600; color: var(--section); cursor: pointer; }
-.gpu-info { margin: 8px 0; line-height: 1.6; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
-#probeResult { white-space: pre-line; }
-#probeResult:empty { display: none; }
-.gpu-row { padding-top: 10px; }
-.gpu-row strong { font-size: 13px; flex: 1 1 126px; }
-.gpu-row .badge { white-space: nowrap; }
-
 .log-box {
   background: var(--log-bg);
   border: 1px solid var(--item-border);
@@ -570,6 +561,19 @@ input[readonly] {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.install-details { margin: 10px 0 0; font-size: 13px; }
+.install-details > summary { width: fit-content; color: var(--section); cursor: pointer; }
+.install-details[open] .when-closed, .install-details:not([open]) .when-open { display: none; }
+.install-details pre {
+  margin: 8px 0 0;
+  max-width: 100%;
+  height: clamp(118px, 24dvh, 220px);
+  background: #171d16;
+  color: #dcebd6;
+  overflow-wrap: anywhere;
+  scrollbar-color: #697563 #171d16;
+  overscroll-behavior: contain;
 }
 
 .drop-banner {
@@ -933,13 +937,13 @@ body:has(#initWizardModal.show) { overflow: hidden; }
   .field-label { width: auto; }
   .hint-line { margin-left: 0; }
 }
-@media (max-width: 560px) {
+@media (max-width: 660px) {
   .sidebar { left: 8px; right: 8px; padding: 6px 8px; gap: 2px; }
   .nav-btn { gap: 4px; padding: 8px 6px; white-space: nowrap; }
   .theme-btn { padding: 5px 2px; white-space: nowrap; }
   .theme-switch { gap: 1px; }
 }
-@media (max-width: 365px) {
+@media (max-width: 445px) {
   .nav-btn svg { display: none; }
 }
 </style>
@@ -970,6 +974,10 @@ body:has(#initWizardModal.show) { overflow: hidden; }
       <button class="nav-btn" data-page="transfer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/><path d="M4 20h16"/></svg>
         <span>投送</span>
+      </button>
+      <button class="nav-btn" data-page="listen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16v-4a9 9 0 0 1 18 0v4"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></svg>
+        <span>试听</span>
       </button>
       <button class="nav-btn" data-page="advanced">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -1070,66 +1078,6 @@ body:has(#initWizardModal.show) { overflow: hidden; }
           </div>
           <div class="hint-line" style="margin-left:0;margin-top:10px">处理结果会保存在 output 文件夹中；完成后不会自动发送到手机。</div>
         </div>
-        <section id="reviewPanel" class="card" hidden aria-label="字幕校对与试听">
-          <header class="rv-bar">
-            <div class="rv-heading">
-              <h2>字幕校对与试听</h2>
-              <div id="rvTitle"></div>
-            </div>
-            <button class="btn sm" id="rvClose">收起</button>
-          </header>
-          <div class="rv-grid">
-            <div class="rv-sidebar">
-              <div class="rv-bar">
-                <strong id="rvCount"></strong>
-                <button class="btn sm" id="rvNextFlag">下一处待校对</button>
-              </div>
-              <input type="search" id="rvSearch" aria-label="搜索字幕" placeholder="搜索日语或中文">
-              <div id="rvList" aria-label="字幕列表"></div>
-            </div>
-            <div class="rv-detail">
-              <div class="rv-bar">
-                <span id="rvPosition"></span>
-                <label><input type="checkbox" id="rvChecked"> 已校对</label>
-              </div>
-              <div id="rvFlag" hidden></div>
-              <div id="rvWords" aria-label="逐词时间轴"></div>
-              <div class="rv-translation" id="rvTranslation"></div>
-              <div id="rvWaveBox">
-                <canvas id="rvWave" aria-label="试听波形，可拖动两端调整所选词的时间"></canvas>
-                <span id="rvCursor" hidden></span>
-                <span id="rvAudioState" role="status"></span>
-              </div>
-              <div class="rv-bar rv-scale">
-                <span id="rvFrom"></span><span>拖动标线微调起止时间</span><span id="rvTo"></span>
-              </div>
-              <div class="btn-row rv-transport">
-                <button class="btn sm" id="rvPlayWord">试听选中词</button>
-                <button class="btn sm" id="rvPlayLine">试听整句</button>
-                <button class="btn sm" id="rvStop" disabled>停止</button>
-                <label><input type="checkbox" id="rvLoop"> 循环</label>
-                <select id="rvSpeed" aria-label="试听速度">
-                  <option value=".5">0.5×</option><option value=".75">0.75×</option>
-                  <option value="1" selected>1×</option><option value="1.25">1.25×</option>
-                </select>
-                <label id="rvOriginalLabel" hidden><input type="checkbox" id="rvOriginal"> 原声</label>
-              </div>
-              <div class="rv-fields">
-                <label>日语词语<input type="text" id="rvText"></label>
-                <label>开始（秒）<input type="number" id="rvStart" min="0" step="0.001"></label>
-                <label>结束（秒）<input type="number" id="rvEnd" min="0" step="0.001"></label>
-              </div>
-              <label id="rvChineseLabel">本句中文<input type="text" id="rvChinese"></label>
-            </div>
-          </div>
-          <footer class="rv-bar">
-            <span id="rvStatus" role="status">可跳过校对，直接投送。</span>
-            <div class="btn-row">
-              <button class="btn sm" id="rvUndo" disabled>撤销</button>
-              <button class="btn primary" id="rvSave" disabled>保存校对</button>
-            </div>
-          </footer>
-        </section>
       </section>
 
       <!-- 投送页 -->
@@ -1170,6 +1118,131 @@ body:has(#initWizardModal.show) { overflow: hidden; }
         </div>
       </section>
 
+      <!-- 试听页 -->
+      <section class="page" id="page-listen">
+        <div id="listenLibrary">
+          <div class="page-header">
+            <h1 class="page-title">试听</h1>
+            <p class="page-hint">选择处理好的素材，跟着字幕播放或逐句练习。</p>
+          </div>
+          <div class="section-label">结果目录</div>
+          <div class="card">
+            <div class="field-row">
+              <input type="text" id="listenRoot" aria-label="试听结果目录" readonly>
+              <button class="btn" id="listenChoose">选择目录…</button>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm" id="listenOutput">本地 output</button>
+              <button class="btn sm" id="listenRefresh">刷新列表</button>
+              <span id="listenNote">与投送共用目录</span>
+            </div>
+          </div>
+          <div class="rv-bar listen-heading">
+            <h2 class="section-label">已处理素材 <span id="listenCount"></span></h2>
+            <input type="search" id="listenSearch" aria-label="搜索素材" placeholder="搜索素材名称">
+          </div>
+          <div id="listenErrors" role="status" hidden></div>
+          <div id="listenList" class="card"></div>
+        </div>
+
+        <section id="reviewPanel" hidden aria-label="试听与字幕校对">
+          <header class="rv-bar">
+            <button class="btn sm" id="rvClose" aria-label="返回试听列表">
+              <svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg>返回
+            </button>
+            <h1 id="rvTitle"></h1>
+            <button class="btn sm" id="rvEditToggle" aria-expanded="false" aria-controls="rvEditor">
+              <svg viewBox="0 0 24 24"><path d="M13 6l5 5M4 20l5-1L21 7l-5-5L4 14z"/></svg>校对
+            </button>
+          </header>
+          <div class="rv-grid">
+            <div class="rv-player">
+              <div id="rvMedia"></div>
+              <div class="rv-controls">
+                <div class="rv-bar rv-timeline">
+                  <span id="rvElapsed">0:00</span>
+                  <input type="range" id="rvSeek" min="0" max="1" step="0.01" value="0" aria-label="播放进度">
+                  <span id="rvDuration">–:––</span>
+                </div>
+                <div class="rv-actions">
+                  <div class="rv-volume">
+                    <button class="rv-icon" id="rvMute" aria-label="静音" aria-pressed="false" title="静音">
+                      <svg viewBox="0 0 24 24"><path d="M11 4L5 9H2v6h3l6 5z"/><path class="rv-sound" d="M15 8q4 4 0 8M18 5q7 7 0 14"/><path class="rv-muted" d="M16 9l6 6m-6 0l6-6"/></svg>
+                    </button>
+                    <input id="rvVolume" type="range" min="0" max="1" step=".01" value="1" aria-label="音量">
+                  </div>
+                  <div class="rv-playback">
+                    <button class="rv-icon" id="rvPrev" aria-label="上一句" title="上一句">
+                      <svg viewBox="0 0 24 24"><path d="M5 5v14"/><path fill="currentColor" d="M19 5v14L9 12z"/></svg>
+                    </button>
+                    <button class="rv-icon" id="rvPlay" aria-label="播放" title="播放">
+                      <svg viewBox="0 0 24 24" fill="currentColor"><path class="rv-start" d="M7 4v16l13-8z"/><path class="rv-pause" d="M6 5h3v14H6zM15 5h3v14h-3z"/></svg>
+                    </button>
+                    <button class="rv-icon" id="rvNext" aria-label="下一句" title="下一句">
+                      <svg viewBox="0 0 24 24"><path d="M19 5v14"/><path fill="currentColor" d="M5 5v14l10-7z"/></svg>
+                    </button>
+                  </div>
+                  <div class="rv-options">
+                    <label><input type="checkbox" id="rvLoop"> 单句循环</label>
+                    <select id="rvSpeed" aria-label="试听速度">
+                      <option value=".5">0.5×</option><option value=".75">0.75×</option>
+                      <option value="1" selected>1×</option><option value="1.25">1.25×</option>
+                      <option value="1.5">1.5×</option><option value="2">2×</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="rvMediaState" role="status" hidden></div>
+              </div>
+            </div>
+            <div class="rv-lyrics">
+              <div class="rv-bar">
+                <strong id="rvCount"></strong>
+                <input type="search" id="rvSearch" aria-label="搜索字幕" placeholder="搜索日语或中文">
+                <button class="btn sm" id="rvNextFlag">下一处待校对</button>
+              </div>
+              <div id="rvList" aria-label="歌词与字幕"></div>
+              <div id="rvNoMatch" class="list-empty" hidden>没有匹配的字幕</div>
+            </div>
+            <aside id="rvEditor" hidden aria-label="字幕校对">
+              <div class="rv-bar">
+                <span id="rvPosition"></span>
+                <label><input type="checkbox" id="rvChecked"> 已校对</label>
+              </div>
+              <div id="rvFlag" hidden></div>
+              <div id="rvWords" aria-label="逐词时间轴"></div>
+              <div class="rv-translation" id="rvTranslation"></div>
+              <div id="rvWaveBox">
+                <canvas id="rvWave" aria-label="试听波形，可拖动两端调整所选词的时间"></canvas>
+                <span id="rvCursor" hidden></span>
+                <span id="rvAudioState" role="status"></span>
+              </div>
+              <div class="rv-bar rv-scale">
+                <span id="rvFrom"></span><span>拖动标线微调起止时间</span><span id="rvTo"></span>
+              </div>
+              <div class="btn-row rv-transport">
+                <button class="btn sm" id="rvPlayWord">试听选中词</button>
+                <button class="btn sm" id="rvPlayLine">试听整句</button>
+                <button class="btn sm" id="rvStop" disabled>停止</button>
+                <label id="rvOriginalLabel" hidden><input type="checkbox" id="rvOriginal"> 原声</label>
+              </div>
+              <div class="rv-fields">
+                <label>日语词语<input type="text" id="rvText"></label>
+                <label>开始（秒）<input type="number" id="rvStart" min="0" step="0.001"></label>
+                <label>结束（秒）<input type="number" id="rvEnd" min="0" step="0.001"></label>
+              </div>
+              <label id="rvChineseLabel">本句中文<input type="text" id="rvChinese"></label>
+              <footer class="rv-bar">
+                <span id="rvStatus" role="status"></span>
+                <div class="btn-row">
+                  <button class="btn sm" id="rvUndo" disabled>撤销</button>
+                  <button class="btn primary" id="rvSave" disabled>保存校对</button>
+                </div>
+              </footer>
+            </aside>
+          </div>
+        </section>
+      </section>
+
       <!-- 高级页 -->
       <section class="page" id="page-advanced">
         <div class="page-header">
@@ -1193,7 +1266,7 @@ body:has(#initWizardModal.show) { overflow: hidden; }
             </div>
             <div class="arch-box">
               <h4>投送到手机</h4>
-              <p>只需要 Python 基础库和 FFmpeg，不用下载大模型也能使用。</p>
+              <p>处理完成后，可将结果目录中的素材通过局域网投送到手机。</p>
             </div>
           </div>
           <div id="installerProgressBox" style="display:none;margin:12px 0;padding:12px;border-radius:14px;background:var(--item-bg);border:1px solid var(--item-border)">
@@ -1205,12 +1278,16 @@ body:has(#initWizardModal.show) { overflow: hidden; }
               <div class="progress-fill" id="installerBar"></div>
             </div>
             <div id="installerSub" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+            <details class="install-details" id="installerLogDetails" hidden>
+              <summary><span class="when-closed">显示详情</span><span class="when-open">收起详情</span> · 安装输出</summary>
+              <pre class="log-box" id="installerLog" tabindex="0" aria-label="安装命令输出"></pre>
+            </details>
           </div>
           <div id="initDetailsPanel" style="display:none">
             <div class="field-row" style="margin-bottom:10px">
               <span class="field-label">下载源</span>
               <select id="initMirrorSelect"></select>
-              <button class="btn sm" id="installShareMissingBtn">仅装投送必需项</button>
+              <button class="btn sm" id="installShareMissingBtn">补装基础库和 FFmpeg</button>
               <button class="btn sm primary" id="installAllMissingBtn">一键安装缺失项</button>
             </div>
             <div class="field-row" style="margin-bottom:12px">
@@ -1249,51 +1326,6 @@ body:has(#initWizardModal.show) { overflow: hidden; }
               <button type="button" class="seg-opt" data-mode="dialogue">对话：直接对齐</button>
             </div>
           </div>
-        </div>
-
-        <div class="section-label">硬件加速</div>
-        <div class="card" id="acceleratorCard">
-          <div class="field-row">
-            <label class="field-label" for="optDevice">计算设备</label>
-            <select id="optDevice">
-              <option value="cpu">CPU（默认）</option>
-              <option value="auto">自动选择</option>
-              <option value="cuda">NVIDIA CUDA</option>
-              <option value="xpu">Intel XPU（核显或独显）</option>
-            </select>
-            <button class="btn sm" id="probeDevices">检测加速环境</button>
-          </div>
-          <div class="field-row">
-            <label class="field-label" for="optAlignmentModel">逐词对齐模型</label>
-            <select id="optAlignmentModel">
-              <option value="auto">自动匹配设备与已有模型</option>
-              <option value="torch">优先使用通用模型（PyTorch）</option>
-            </select>
-          </div>
-          <p class="gpu-info" id="deviceHint"></p>
-          <p class="gpu-info" role="status" id="probeResult"></p>
-          <label class="toggle-row" id="refreshVocalsRow">
-            <input type="checkbox" id="refreshVocals">
-            <span>下一批重新分离人声（跳过已有缓存，便于比较设备）</span>
-          </label>
-          <details id="acceleratorSetup">
-            <summary>可选运行库与通用模型</summary>
-            <p class="gpu-info">两套运行库可分别安装，下载量可能达数 GB。已自行安装的环境可先检测。Intel XPU 对齐需通用模型，CUDA 可复用 Faster-Whisper。</p>
-            <div class="btn-row gpu-row">
-              <strong>NVIDIA CUDA</strong><span class="badge" id="cudaStatus"></span>
-              <button class="btn sm" id="installCuda">安装运行库</button>
-            </div>
-            <div class="btn-row gpu-row">
-              <strong>Intel XPU</strong><span class="badge" id="xpuStatus"></span>
-              <button class="btn sm" id="installXpu">安装运行库</button>
-            </div>
-            <div class="btn-row gpu-row">
-              <strong>通用模型 · medium.pt</strong><span class="badge" id="sharedStatus"></span>
-              <button class="btn sm" id="importShared">导入本地文件…</button>
-              <button class="btn sm" id="installShared">下载 1.42 GiB</button>
-            </div>
-            <p class="gpu-info" id="gpuSetupHint"></p>
-          </details>
         </div>
 
         <div class="section-label">投送网络</div>
@@ -1389,6 +1421,10 @@ body:has(#initWizardModal.show) { overflow: hidden; }
           <div class="dep-meta" id="wizFailureText"></div>
         </details>
       </div>
+      <details class="install-details" id="wizLogDetails" hidden>
+        <summary><span class="when-closed">显示详情</span><span class="when-open">收起详情</span> · 安装输出</summary>
+        <pre class="log-box" id="wizLog" tabindex="0" aria-label="安装命令输出"></pre>
+      </details>
       <div class="setup-list" id="wizPending"></div>
       <details id="wizOptions">
         <summary>更多选项与检测详情</summary>
@@ -1396,12 +1432,8 @@ body:has(#initWizardModal.show) { overflow: hidden; }
           <label for="wizMirrorSelect">下载源</label>
           <select id="wizMirrorSelect"></select>
           <div class="btn-row">
-            <button class="btn sm" id="wizInstallShareBtn">仅装投送必需项</button>
+            <button class="btn sm" id="wizInstallShareBtn">补装基础库和 FFmpeg</button>
             <button class="btn sm" id="wizRecheck">重新检测</button>
-          </div>
-          <div class="btn-row" id="wizSharedRow">
-            <button class="btn sm" id="wizShared">下载通用模型 · 1.42 GiB</button>
-            <span class="setup-note">使用 Intel XPU 对齐时，先下载通用模型，再安装其余缺失项。</span>
           </div>
           <label for="wizFfmpegInput">FFmpeg 目录</label>
           <div class="setup-path">
@@ -1524,11 +1556,13 @@ function applyTheme(mode) {
 }
 
 function switchPage(page) {
-  if (currentPage !== page) reviewEditor.pause();
+  if (currentPage === 'listen' && page !== 'listen' && !reviewEditor.leave()) return;
+  if (currentPage !== page) window.scrollTo(0, 0);
   currentPage = page;
   document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === 'page-' + page));
   document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.page === page));
-  if (page === 'transfer') api('/api/library/refresh', {}).then(renderState).catch(() => {});
+  if (page === 'listen' && state) reviewEditor.renderLibrary(state);
+  if (page === 'transfer' || page === 'listen') refreshLibrary();
 }
 
 function setLayout(layout) {
@@ -1542,93 +1576,15 @@ function setLayout(layout) {
 
 function setMode(mode) {
   currentMode = mode;
-  $('refreshVocalsRow').style.display = mode === 'song' ? '' : 'none';
   document.querySelectorAll('#modeSeg .seg-opt').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.mode === mode);
   });
 }
 
-let probing = false;
-function renderAccelerators() {
-  const device = $('optDevice').value;
-  const shared = initStatus?.torch_whisper;
-  const busy = probing || state?.processing || state?.installer?.active || initStatus?.installer?.active;
-  const portable = initStatus?.can_install_accelerators;
-  const hints = {
-    cpu: '默认用 CPU 处理。两种模型都在时，自动模式优先使用 Faster-Whisper INT8。',
-    auto: '优先选择能完成对齐和分离的设备。条件相同时优先 CUDA，其次 Intel XPU。',
-    cuda: 'CUDA 可用现有 Faster-Whisper 模型对齐，歌曲人声分离使用 PyTorch。',
-    xpu: 'Intel XPU 使用显卡。逐词对齐需要通用模型，缺少时只加速人声分离。'
-  };
-  let hint = hints[device];
-  if ($('optAlignmentModel').value === 'torch') {
-    hint = shared?.ok ? '优先使用同一份 medium.pt。CPU 上的处理时间和内存占用可能增加。'
-      : '未找到通用模型 medium.pt，当前仍会用已有模型。可在下方下载或导入。';
-  }
-  $('deviceHint').textContent = hint + (device === 'cpu' ? '' : ' 无法加速的步骤会尝试回退 CPU。');
-  $('probeDevices').disabled = !!busy;
-  $('refreshVocals').disabled = !!state?.processing;
-  for (const [key, button] of [['cuda', 'installCuda'], ['xpu', 'installXpu']]) {
-    const installed = initStatus?.accelerators?.[key];
-    $(key + 'Status').textContent = installed ? '已独立安装' : '未独立安装';
-    $(key + 'Status').className = installed ? 'badge ok' : 'badge';
-    $(button).disabled = !portable || !!busy;
-    $(button).textContent = installed ? '重新安装' : '安装运行库';
-  }
-  $('sharedStatus').textContent = shared?.status_text || '检测中';
-  $('sharedStatus').className = shared?.ok ? 'badge ok' : 'badge';
-  $('installShared').textContent = shared?.ok ? '重新下载' : '下载 1.42 GiB';
-  $('wizSharedRow').style.display = shared?.ok || initStatus?.components?.some(c => c.id === 'whisper_model' && c.ok) ? 'none' : '';
-  for (const id of ['installShared', 'importShared', 'wizShared']) $(id).disabled = !!busy || !shared;
-  $('gpuSetupHint').textContent = portable
-    ? '运行库来自 PyTorch 官方源，通用模型来自 OpenAI。完成后可重新检测设备。'
-    : '运行库一键安装支持 Windows x64。其他系统可使用已有的 PyTorch 环境。';
-}
-
-for (const id of ['optDevice', 'optAlignmentModel']) {
-  $(id).addEventListener('change', () => {
-    if ($('optDevice').value !== 'cpu' || $('optAlignmentModel').value === 'torch') {
-      $('acceleratorSetup').open = true;
-    }
-    renderAccelerators();
-  });
-}
-
-$('probeDevices').onclick = async () => {
-  probing = true;
-  renderAccelerators();
-  const output = $('probeResult');
-  output.textContent = '正在分别检测 CUDA 和 Intel XPU，首次加载可能需要几秒…';
-  try {
-    const result = await api('/api/devices/probe', {});
-    output.textContent = Object.entries(result).map(([key, info]) => {
-      const checks = [info.torch ? 'PyTorch 计算通过' : 'PyTorch 不可用'];
-      if (key === 'cuda') checks.push(info.ct2 ? 'Faster-Whisper 可用' : 'Faster-Whisper 不可用');
-      return [key.toUpperCase(), info.name, ...checks, ...info.errors].filter(Boolean).join(' · ');
-    }).join('\n');
-  } catch (err) { output.textContent = err.message; }
-  finally { probing = false; renderAccelerators(); }
-};
-
-for (const [id, target] of [['installCuda', 'torch_cuda'], ['installXpu', 'torch_xpu'],
-                           ['installShared', 'torch_whisper'], ['wizShared', 'torch_whisper']]) {
-  $(id).onclick = async () => {
-    const weights = target === 'torch_whisper';
-    const question = weights ? '从 OpenAI 下载通用模型 medium.pt（约 1.42 GiB）？'
-      : `从 PyTorch 官方源安装 ${target.slice(6).toUpperCase()} 独立运行库？可能下载数 GB，请确保磁盘空间充足。`;
-    if (!confirm(question)) return;
-    $('probeResult').textContent = '';
-    await triggerInstall(target, true, $(id === 'wizShared' ? 'wizMirrorSelect' : 'initMirrorSelect').value);
-  };
-}
-$('importShared').onclick = () => triggerImportModel('torch_whisper');
-
 function collectSettings() {
   return {
     copy_video: $('optCopyVideo').checked,
     mode: currentMode,
-    device: $('optDevice').value,
-    alignment_model: $('optAlignmentModel').value,
     address: $('optAddress').value,
     device_name: $('optDeviceName').value.trim() || 'Miraa助手',
   };
@@ -1785,28 +1741,18 @@ function renderState(next) {
           : '日语 · ' + filename(job.japanese) + (job.chinese ? ' / 中文 · ' + filename(job.chinese) : '');
         main.querySelector('.list-sub').textContent = tracks;
         main.title = tracks;
-        const perf = job.inference;
-        if (job.status === '完成' && perf?.alignment) {
-          const info = document.createElement('div');
-          info.className = 'list-sub';
-          const audio = perf.separation === 'skipped' ? '解码' :
-            perf.separation === 'cached' ? '复用人声缓存' : '分离 ' + perf.separation.toUpperCase();
-          const backend = perf.backend === 'torch' ? 'PyTorch' : 'Faster-Whisper';
-          info.textContent = `${audio} ${perf.audio_seconds}s · 对齐 ${perf.alignment.toUpperCase()} / ${backend} ${perf.alignment_seconds}s`;
-          info.title = [info.textContent, ...perf.fallbacks].join('\n');
-          main.append(info);
-        }
         const badge = document.createElement('span');
         badge.className = 'badge' + (job.status === '完成' ? ' ok' : (job.status === '失败' ? ' warn' : ''));
         badge.textContent = job.status;
         row.append(chk, main, badge);
-        if (job.status === '完成') row.append(reviewEditor.button(job.id, 'process'));
+        if (job.status === '完成') row.append(reviewEditor.button(job.id));
         jobsBox.append(row);
       });
     }
   }
 
   // Library
+  if (currentPage === 'listen') reviewEditor.renderLibrary(next);
   $('libraryRootInput').value = next.library_root;
   const checkedSet = new Set(next.checked || []);
   const readyCount = next.library_items.filter(i => i.ready).length;
@@ -1855,7 +1801,7 @@ function renderState(next) {
         badge.className = 'badge ' + (item.ready ? 'ok' : 'warn');
         badge.textContent = item.status;
         row.append(chk, main, badge);
-        if (item.reviewable) row.append(reviewEditor.button(item.id, 'transfer', item.pending_review));
+        if (item.reviewable) row.append(reviewEditor.button(item.id, item.pending_review));
         libBox.append(row);
       });
       libBox.scrollTop = prevScroll;
@@ -1897,12 +1843,8 @@ function renderState(next) {
   if (!settingsDirty) {
     $('optCopyVideo').checked = !!next.settings.copy_video;
     setMode(next.settings.mode || 'song');
-    $('optDevice').value = next.settings.device || 'cpu';
-    $('optAlignmentModel').value = next.settings.alignment_model || 'auto';
     $('optDeviceName').value = next.settings.device_name || 'Miraa助手';
   }
-
-  renderAccelerators();
 
   // Manual list
   const lastManualKey = JSON.stringify([next.manual, selectedManualIdx]);
@@ -1968,9 +1910,28 @@ function setInstallerBar(id, inst) {
   return Math.round(percent) + '%';
 }
 
+function renderInstallLog(id, inst) {
+  const box = $(id);
+  const details = $(id + 'Details');
+  details.hidden = !inst.active && !inst.logs?.length && !inst.error;
+  const output = inst.logs?.join('\n') || inst.error || '等待安装命令输出…';
+  if (box.textContent === output) return;
+  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 16;
+  const top = box.scrollTop;
+  box.textContent = output;
+  box.scrollTop = follow ? box.scrollHeight : top;
+}
+
+for (const id of ['wizLog', 'installerLog']) {
+  $(id + 'Details').ontoggle = event => {
+    if (event.target.open) $(id).scrollTop = $(id).scrollHeight;
+  };
+}
+
 function renderInstallerProgress(inst) {
   const show = inst.active || inst.error || (inst.progress > 0 && inst.message && inst.message !== '空闲');
   $('installerProgressBox').style.display = show ? '' : 'none';
+  renderInstallLog('installerLog', inst);
   renderSetupState(inst);
   const percent = setInstallerBar('installerBar', inst);
   if (!show) return;
@@ -1990,7 +1951,6 @@ function renderInitStatus(data) {
   if (!data) return;
   initStatus = data;
   if (data.installer?.active) wasInstalling = true;
-  renderAccelerators();
   const comps = data.components || [];
   const missing = data.summary?.missing_required || [];
   const missingShare = data.summary?.missing_share || [];
@@ -2022,9 +1982,7 @@ function renderInitStatus(data) {
     ? (readyShare ? `投送就绪 · 缺 ${missing.length} 项字幕组件` : `缺少 ${missing.length} 项组件`)
     : '所需组件均已就绪';
   $('initSummaryText').textContent = missing.length
-    ? (readyShare
-      ? '“局域网投送”所需基础组件已全部就绪；如果需要“字幕处理”，再按需安装下方缺失组件'
-      : '请按需安装下方缺失组件；如果只投送已有视频，点“仅装投送必需项”即可')
+    ? '请安装缺失组件，完成后即可处理字幕并投送到手机。'
     : '字幕处理和手机投送所需的组件都已齐全';
   $('installShareMissingBtn').disabled = !missingShare.length || data.installer?.active;
   $('installAllMissingBtn').disabled = !missing.length || data.installer?.active;
@@ -2154,6 +2112,7 @@ function renderSetupComponents(data) {
 
 let setupStarting = false;
 function renderSetupState(inst = {}) {
+  renderInstallLog('wizLog', inst);
   const summary = initStatus?.summary;
   const missing = summary?.missing_required || [];
   const ready = !!summary?.all_core_ready;
@@ -2175,8 +2134,7 @@ function renderSetupState(inst = {}) {
     intro = '现在可以制作逐词字幕，也可以投送到手机。';
   } else if (missing.length) {
     title = '还需安装 ' + missing.length + ' 个组件';
-    intro = summary.ready_for_share ? '投送已就绪。补齐以下组件后即可制作逐词字幕。'
-      : '只下载缺失的组件。' + (missing.includes('python_process') ? '完整安装约占 3 GB 空间。' : '');
+    intro = '只下载缺失的组件。' + (missing.includes('python_process') ? '完整安装约占 3 GB 空间。' : '');
   }
   if (headline.textContent !== title) headline.textContent = title;
   headline.classList.toggle('ready', ready && !busy && !failed);
@@ -2272,7 +2230,7 @@ document.querySelectorAll('.nav-btn').forEach(btn => btn.onclick = () => switchP
 document.querySelectorAll('.theme-btn').forEach(btn => btn.onclick = () => applyTheme(btn.dataset.themeVal));
 document.querySelectorAll('#layoutSeg .seg-opt').forEach(btn => btn.onclick = () => { if (!state?.processing) setLayout(btn.dataset.layout); });
 document.querySelectorAll('#modeSeg .seg-opt').forEach(btn => btn.onclick = () => { settingsDirty = true; setMode(btn.dataset.mode); });
-['optCopyVideo', 'optAddress', 'optDeviceName', 'optDevice', 'optAlignmentModel'].forEach(id => {
+['optCopyVideo', 'optAddress', 'optDeviceName'].forEach(id => {
   $(id).addEventListener('change', () => { settingsDirty = true; });
   $(id).addEventListener('input', () => { settingsDirty = true; });
 });
@@ -2527,11 +2485,9 @@ $('startProcessBtn').onclick = async () => {
   setQueueBusy(true);
   try {
     const next = await api('/api/processing/start', {
-      draft: $('inVideo').value.trim() ? draftJob() : null, settings: collectSettings(),
-      refresh_vocals: currentMode === 'song' && $('refreshVocals').checked
+      draft: $('inVideo').value.trim() ? draftJob() : null, settings: collectSettings()
     });
     clearDraft();
-    $('refreshVocals').checked = false;
     settingsDirty = false;
     renderState(next);
   } catch (e) {
@@ -2550,22 +2506,23 @@ $('openOutputBtn').onclick = async () => {
   catch (e) { showToast(e.message, true); }
 };
 
-$('chooseLibBtn').onclick = async () => {
+$('listenChoose').onclick = $('chooseLibBtn').onclick = async () => {
   try {
     const res = await api('/api/dialog/folder', {});
     if (res.path) renderState(await api('/api/library/root', { root: res.path }));
   } catch (e) { showToast(e.message, true); }
 };
 
-$('useOutputBtn').onclick = async () => {
+$('listenOutput').onclick = $('useOutputBtn').onclick = async () => {
   try { renderState(await api('/api/library/root', { root: '' })); }
   catch (e) { showToast(e.message, true); }
 };
 
-$('refreshLibBtn').onclick = async () => {
+async function refreshLibrary() {
   try { renderState(await api('/api/library/refresh', {})); }
   catch (e) { showToast(e.message, true); }
-};
+}
+$('listenRefresh').onclick = $('refreshLibBtn').onclick = refreshLibrary;
 
 $('selectAllLibBtn').onclick = async () => {
   try { renderState(await api('/api/library/check', { action: 'all' })); }
@@ -2767,7 +2724,7 @@ setInterval(() => {
   });
 }, 1000);
 setInterval(() => {
-  if (currentPage === 'transfer') api('/api/library/refresh', {}).then(renderState).catch(() => {});
+  if (currentPage === 'transfer' || (currentPage === 'listen' && !$('listenLibrary').hidden)) refreshLibrary();
 }, 5000);
 </script>
 </body>

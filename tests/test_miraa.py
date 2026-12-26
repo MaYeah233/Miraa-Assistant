@@ -62,6 +62,15 @@ class Samples(unittest.TestCase):
         jp, cn = workflow.bilingual_tracks(path)
         self.assertEqual((jp[0]["start"], cn[0]["start"], cn[0]["text"]), (1, 1, "是水"))
 
+    def test_old_acceleration_preferences_do_not_change_cpu_or_phone_settings(self):
+        settings = {'device': 'xpu', 'alignment_model': 'torch', 'device_name': '书房电脑'}
+        workflow.write_json(self.root / 'settings.json', settings)
+        with patch.object(runtime_config, 'BASE', self.root):
+            loaded = runtime_config.load_settings()
+        self.assertEqual(loaded['device_name'], settings['device_name'])
+        self.assertNotIn('device', loaded)
+        self.assertNotIn('alignment_model', loaded)
+
     def test_unmatched_lrc_rejected(self):
         path = self.root / "bad.lrc"
         path.write_text("[00:01.00]水です\n[00:02.00]是水\n", encoding="utf-8")
@@ -84,20 +93,6 @@ class Samples(unittest.TestCase):
         items, errors = library.scan_library(folder)
         self.assertFalse(errors)
         self.assertEqual([entry["ready"] for entry in items], [True])
-
-    def test_export_records_actual_device_and_elapsed_time(self):
-        info = {'alignment': 'xpu', 'separation': 'cached', 'backend': 'torch', 'fallbacks': []}
-        with patch.object(SampleEngine, 'device_report', info, create=True):
-            folder = self.export()
-        native = workflow.read_json(folder / '日语逐词.json')
-        self.assertEqual(native['output']['device'], 'xpu')
-        report = workflow.read_json(folder / '处理报告.json')['jobs'][0]['inference']
-        self.assertEqual(native['local_alignment']['inference'], report)
-        self.assertEqual(workflow.read_json(folder / 'material.json')['inference'], report)
-        for key, value in info.items():
-            self.assertEqual(report[key], value)
-        self.assertGreaterEqual(report['alignment_seconds'], 0)
-        self.assertGreaterEqual(report['audio_seconds'], 0)
 
     def test_escaped_text_survives_export(self):
         folder = self.export("&lt;東京&gt;に行く")
@@ -240,29 +235,6 @@ class QueueUI(unittest.TestCase):
             self.assertTrue(response.value.ok, response.value.text())
         self.assertEqual([Path(job["video"]).name for job in captured], ["A.mp4"])
 
-    def test_gpu_preferences_and_probe_are_optional(self):
-        page = self.page
-        page.locator('[data-page=advanced]').click()
-        self.assertEqual(page.locator('#optDevice').input_value(), 'cpu')
-        with patch.object(webui.devices, 'probe', return_value={
-                'name': 'Arc Test', 'torch': True, 'ct2': False, 'errors': []}) as probe:
-            page.locator('#optDevice').select_option('xpu')
-            page.locator('#optAlignmentModel').select_option('torch')
-            self.assertTrue(page.locator('#acceleratorSetup').evaluate('e => e.open'))
-            probe.assert_not_called()
-            page.locator('#probeDevices').click()
-            page.wait_for_function("document.querySelector('#probeResult').innerText.includes('XPU · Arc Test')")
-            self.assertEqual([call.args[1] for call in probe.call_args_list], ['cuda', 'xpu'])
-        page.locator('#refreshVocals').check()
-        page.locator('#saveSettingsBtn').click()
-        page.wait_for_function("state.settings.device === 'xpu' && state.settings.alignment_model === 'torch'")
-        self.assertNotIn('refresh_vocals', runtime_config.load_settings())
-        page.reload()
-        page.wait_for_function("state !== null")
-        self.assertEqual(page.locator('#optDevice').input_value(), 'xpu')
-        self.assertEqual(page.locator('#optAlignmentModel').input_value(), 'torch')
-        self.assertFalse(page.locator('#refreshVocals').is_checked())
-
     def test_optional_updates_are_in_advanced_and_install_needs_consent(self):
         import app_update
         page = self.page
@@ -304,6 +276,8 @@ class QueueUI(unittest.TestCase):
         page.locator('[data-page=process]').click()
         with patch.object(Review, 'audio', return_value=bytes(16000 * 4 * 4)):
             page.locator('#jobsList .rv-open').click()
+            page.locator('#page-listen.active #reviewPanel').wait_for()
+            self.assertTrue(page.locator('#rvEditor').is_hidden())
             page.locator('#rvNextFlag').click()
             page.wait_for_function("!document.querySelector('#rvPlayWord').disabled")
             self.assertIn('建议试听', page.locator('#rvFlag').inner_text())
@@ -322,8 +296,10 @@ class QueueUI(unittest.TestCase):
             page.locator('#rvSave').click()
             page.wait_for_function("document.querySelector('#rvStatus').textContent.includes('已保存')")
             page.locator('#rvClose').click()
+            page.locator('#listenLibrary .rv-open').wait_for()
             page.locator('[data-page=transfer]').click()
             page.locator('#libraryList .rv-open').click()
+            page.locator('#page-listen.active #rvEditToggle').click()
             page.locator('#rvList button').nth(1).click()
             self.assertEqual(page.locator('#rvText').input_value(), '大雨です')
             self.assertEqual(page.locator('#rvStart').input_value(), '4.250')

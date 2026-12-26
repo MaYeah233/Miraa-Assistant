@@ -8,8 +8,6 @@
   "address": "",
   "copy_video": true,
   "mode": "song",
-  "device": "cpu",
-  "alignment_model": "auto",
   "initialized": false,
   "check_updates": false,
   "custom_ffmpeg": "",

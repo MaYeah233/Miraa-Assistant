@@ -24,7 +24,7 @@ class WizardUI(unittest.TestCase):
         self.enterContext(patch.object(self.controller.installer, 'start', side_effect=AssertionError('实际安装')))
 
     def initial_status(self):
-        # Exercise the production summary and mirror schema on either version.
+        # Exercise the production summary and mirror schema.
         modules = deps.TRANSFER_MODULES + deps.PROCESS_MODULES
         missing = {name: f"ModuleNotFoundError: No module named '{name}'" for name in modules}
         ffmpeg = dict(version='ffmpeg version 7.1.1-full_build-www.gyan.dev',
@@ -34,8 +34,6 @@ class WizardUI(unittest.TestCase):
              patch.object(deps, 'discover_ffmpeg_candidates', return_value=[]):
             data = deps.check_all_dependencies({'models': str(self.controller.output.parent / 'models')})
         data.update(should_open_wizard=True, custom_ffmpeg='', installer=self.controller.installer.get_state())
-        if 'torch_whisper' in data:
-            data.update(accelerators={'xpu': False, 'cuda': False}, can_install_accelerators=True)
         return data
 
     def install(self, route):
@@ -136,6 +134,37 @@ class WizardUI(unittest.TestCase):
             self.assertEqual(bar.evaluate('e => getComputedStyle(e).animationName'), 'none')
             self.assertEqual(page.locator(prefix + 'Msg').text_content(), inst['message'])
 
+    def test_live_command_output_is_collapsible_and_survives_completion(self):
+        page = self.page
+        page.set_viewport_size({'width': 375, 'height': 740})
+        inst = self.status['installer']
+        inst.update(active=True, indeterminate=True, message='下载 certifi',
+                    logs=['Collecting ' + 'a' * 350, 'Downloading certifi.whl'])
+        self.open_wizard()
+        details = page.locator('#wizLogDetails')
+        log = page.locator('#wizLog')
+        self.assertTrue(log.is_hidden())
+        details.locator('summary').click()
+        self.assertIn('Downloading certifi.whl', log.inner_text())
+        self.assertTrue(page.locator('#wizBody').evaluate('e => e.scrollWidth <= e.clientWidth + 1'))
+        inst.update(message='正在安装 51 个依赖包…')
+        inst['logs'].extend(['Installing collected packages: certifi, <b>torch</b>'] * 25)
+        log.filter(has_text='Installing collected packages:').wait_for()
+        self.assertEqual(log.locator('b').count(), 0)
+        self.assertIn('51', page.locator('#wizInstallMsg').inner_text())
+        self.assertTrue(log.evaluate('e => e.scrollTop > 0'))
+        log.evaluate('e => e.scrollTop = 0')
+        inst['logs'].append('Successfully installed certifi')
+        log.filter(has_text='Successfully installed').wait_for()
+        self.assertEqual(log.evaluate('e => e.scrollTop'), 0)
+        details.locator('summary').click()
+        self.assertTrue(log.is_hidden())
+        self.ready()
+        page.locator('#wizardFinishBtn').click()
+        page.locator('button[data-page=advanced]').click()
+        page.locator('#installerLogDetails summary').click()
+        self.assertIn('Successfully installed', page.locator('#installerLog').inner_text())
+
     def test_diagnostics_and_manual_ffmpeg_are_available_without_extra_steps(self):
         self.open_wizard()
         self.page.locator('#wizOptions > summary').click()
@@ -161,9 +190,7 @@ class WizardUI(unittest.TestCase):
         self.assertIn('ModuleNotFoundError', self.page.locator('#wizFailureText').inner_text())
         self.assert_install('#wizInstallAllBtn', 'all_missing')
 
-    def test_legacy_status_dark_theme_and_narrow_viewport(self):
-        for key in ('torch_whisper', 'accelerators', 'can_install_accelerators'):
-            self.status.pop(key, None)
+    def test_dark_theme_and_narrow_viewport(self):
         self.page.set_viewport_size({'width': 375, 'height': 740})
         self.page.emulate_media(color_scheme='dark')
         self.open_wizard()

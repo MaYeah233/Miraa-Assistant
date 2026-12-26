@@ -25,12 +25,6 @@ WHISPER_FILES = (
     ('vocabulary.txt', 100_000),
     ('model.bin', 1_400_000_000),
 )
-# Pin OpenAI's multilingual Whisper medium checkpoint without importing torch
-# in the WebUI or depending on an already installed inference environment.
-# https://github.com/openai/whisper/blob/main/whisper/__init__.py
-TORCH_WHISPER_SHA256 = '345ae4da62f9b3d59415adc60127b97c714f32e89e936602e85993674d08dcb1'
-TORCH_WHISPER_URL = f'https://openaipublic.azureedge.net/main/whisper/models/{TORCH_WHISPER_SHA256}/medium.pt'
-TORCH_WHISPER_BYTES = 1_528_008_539
 DEMUCS_FILENAME = '955717e8-8726e21a.th'
 DEMUCS_MIN_BYTES = 80_000_000
 DEMUCS_SHA_PREFIX = '8726e21a'
@@ -375,7 +369,7 @@ def _check_python_components(settings, force_probe=False):
         'id': 'python_transfer',
         'name': 'Python 投送基础库',
         'required_level': '投送与处理必需',
-        'affected_features': 'WebUI 服务与局域网向手机 Miraa 投送（体积小，仅数 MB）',
+        'affected_features': '运行本地界面，并通过局域网向手机 Miraa 投送处理结果',
         'ok': tr_ok,
         'status_text': '已就绪' if tr_ok else '缺失或异常',
         'detail': tr_detail,
@@ -390,7 +384,7 @@ def _check_python_components(settings, force_probe=False):
         'id': 'python_process',
         'name': 'Python 字幕对齐运行库',
         'required_level': '字幕处理必需',
-        'affected_features': '歌曲人声分离与日语逐词对齐；仅投送已有视频可暂不安装',
+        'affected_features': '歌曲人声分离与日语逐词对齐',
         'ok': pr_ok,
         'status_text': '已就绪' if pr_ok else '缺失或异常',
         'detail': pr_detail,
@@ -486,50 +480,14 @@ def _check_whisper_model(settings):
     return {
         'id': 'whisper_model',
         'name': 'Faster-Whisper 日语对齐模型',
-        'required_level': '默认对齐模型',
-        'affected_features': 'CPU 和 CUDA 可用。安装 Whisper 通用模型后可跳过此项。',
+        'required_level': '字幕处理必需',
+        'affected_features': '将日语字幕逐词对齐到音频',
         'ok': ok,
         'status_text': status_text,
         'detail': detail,
         'path': str(target_dir),
         'source': '本地 models 目录' if ok else '待下载或导入（约 1.43 GB）',
         'size_mb': round(total_bytes / (1024 * 1024), 1) if total_bytes else 1460.0,
-        'can_reinstall': True,
-        'can_import_local': True,
-    }
-
-
-def torch_whisper_path(settings):
-    return Path(settings.get('models') or (BASE / 'models')) / 'whisper' / 'medium.pt'
-
-
-def _check_torch_whisper(settings):
-    # Keep status checks cheap. The full hash is checked during installation.
-    path = torch_whisper_path(settings)
-    try:
-        size = path.stat().st_size
-    except FileNotFoundError:
-        size = None
-        status, detail = '未安装', '可下载或导入多语言版 medium.pt，供 CPU、CUDA 和 Intel XPU 共用。'
-    except OSError as error:
-        size = None
-        status, detail = '无法读取', f'请检查模型目录的读取权限。{error}'
-    else:
-        if size == TORCH_WHISPER_BYTES:
-            status, detail = '已安装', '已找到多语言版 medium.pt。'
-        else:
-            status, detail = '文件大小异常', '请重新下载或导入完整的多语言版 medium.pt。'
-    return {
-        'id': 'torch_whisper',
-        'name': 'Whisper 通用模型',
-        'required_level': '可选',
-        'affected_features': 'CPU、CUDA 和 Intel XPU 可共用此模型，无需另装 Faster-Whisper 模型。',
-        'ok': size == TORCH_WHISPER_BYTES,
-        'status_text': status,
-        'detail': detail,
-        'path': str(path),
-        'source': 'OpenAI 官方源',
-        'size_mb': round(TORCH_WHISPER_BYTES / (1024 * 1024), 1),
         'can_reinstall': True,
         'can_import_local': True,
     }
@@ -559,7 +517,7 @@ def _check_demucs_model(settings):
         'id': 'demucs_model',
         'name': 'HTDemucs 人声分离模型',
         'required_level': '歌曲模式必需',
-        'affected_features': '歌曲模式用来分离人声和背景音乐；对话模式和投送不用装',
+        'affected_features': '在歌曲模式下分离人声和背景音乐',
         'ok': ok,
         'status_text': status_text,
         'detail': detail,
@@ -575,27 +533,18 @@ def check_all_dependencies(settings, force_probe=False):
     py_tr, py_pr = _check_python_components(settings, force_probe=force_probe)
     ff = _check_ffmpeg(settings)
     wh = _check_whisper_model(settings)
-    shared = _check_torch_whisper(settings)
-    if shared['ok']:
-        wh.update(required_level='可选', affected_features='已安装 Whisper 通用模型，Faster-Whisper 可按需安装。')
-        if not wh['ok']:
-            wh['status_text'] = '可跳过'
     dm = _check_demucs_model(settings)
     components = [py_tr, py_pr, ff, wh, dm]
 
-    # Keep the CT2 card tied to its own files and actions. Either set of
-    # weights satisfies the single alignment requirement.
-    alignment = shared if shared['ok'] else wh
     ready_for_share = py_tr['ok'] and ff['ok']
-    ready_for_dialogue = ready_for_share and py_pr['ok'] and alignment['ok']
+    ready_for_dialogue = py_tr['ok'] and py_pr['ok'] and ff['ok'] and wh['ok']
     ready_for_song = ready_for_dialogue and dm['ok']
-    missing_required = [c['id'] for c in (py_tr, py_pr, ff, alignment, dm) if not c['ok']]
+    missing_required = [c['id'] for c in components if not c['ok']]
     missing_share = [c['id'] for c in (py_tr, ff) if not c['ok']]
 
     return {
         'architecture': CORE_ARCHITECTURE,
         'components': components,
-        'torch_whisper': shared,
         'summary': {
             'ready_for_share': ready_for_share,
             'ready_for_dialogue': ready_for_dialogue,
@@ -659,11 +608,11 @@ def diagnose_for_action(action, settings, mode='song'):
                 f"无法开始“字幕处理”：音频解码需要 FFmpeg（{ff['detail']}）。请前往初始化界面指定本机 FFmpeg 或下载安装。",
             )
         wh = by_id['whisper_model']
-        if not wh['ok'] and not status['torch_whisper']['ok']:
+        if not wh['ok']:
             raise DependencyError(
                 'whisper_model',
-                '缺少日语逐词对齐模型',
-                '请在初始化界面安装 Faster-Whisper 模型，或在高级设置中下载或导入 Whisper 通用模型 medium.pt。',
+                '缺少 Faster-Whisper 日语对齐模型',
+                f"无法开始“字幕处理”：缺少日语逐词对齐模型（{wh['detail']}）。请前往初始化界面下载，或导入电脑上已有的模型文件夹。",
             )
         if mode == 'song':
             dm = by_id['demucs_model']
@@ -705,22 +654,9 @@ def _sha256(path, cancel_event=None):
 
 
 def import_local_model(component, source_path, settings):
-    """Import user-provided local model files into models/."""
+    """Import user-provided local Whisper folder or Demucs .th file into models/."""
     src = Path(str(source_path or '').strip().strip('"').strip("'"))
     models_root = Path(settings.get('models') or (BASE / 'models'))
-    if component == 'torch_whisper':
-        if not src.is_file() or src.stat().st_size != TORCH_WHISPER_BYTES:
-            raise ValueError('请选择 OpenAI 多语言版 medium.pt（约 1.42 GiB），不能使用 medium.en.pt 或 model.bin。')
-        dest = torch_whisper_path(settings)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-            staged = Path(tmp) / dest.name
-            shutil.copyfile(src, staged)
-            if _sha256(staged) != TORCH_WHISPER_SHA256:
-                raise ValueError('medium.pt 的 SHA256 校验失败，请从 OpenAI 官方源重新下载多语言版。')
-            staged.replace(dest)
-        return {'ok': True, 'path': str(dest)}
-
     if component == 'whisper_model':
         if src.is_file() and src.name == 'model.bin':
             src = src.parent
@@ -808,6 +744,24 @@ class PipIdleTimeout(TimeoutError):
     """A mirror can be retried after pip has stopped making progress."""
 
 
+def _installer_text(text):
+    """Keep host and package names, never URL credentials or signed download links."""
+    def public_url(match):
+        try:
+            url = urlsplit(match[0])
+        except ValueError:
+            return '[链接]'
+        filename = url.path.rsplit('/', 1)[-1]
+        suffix = '/' + filename if filename.endswith(('.whl', '.metadata', '.zip', '.tar.gz')) else ''
+        return url.scheme + '://' + url.netloc.rsplit('@', 1)[-1] + suffix
+
+    text = re.sub(r'''(?i)\b(?:https?|ftp)://[^\s'"<>]+''', public_url, text)
+    text = re.sub(r'(?i)\b(bearer|basic)\s+\S+', r'\1 ***', text)
+    text = re.sub(r'(?i)(\b(?:[\w-]*token|password|api[_-]?key|signature|secret)\s*[:=]\s*)[^\s&,;]+',
+                  r'\1***', text)
+    return text if len(text) <= 600 else text[:599] + '…'
+
+
 def _pip_download_sizes(work):
     """Older pip versions can download silently. Inspect only this child's staging files."""
     sizes = {}
@@ -836,11 +790,17 @@ class _PipProgress:
         self.last_line = None
         self.sizes = {}
         self.raw = False
+        self.downloading = True
 
     def _show(self, message, speed=0.0):
         with self.installer.lock:
             self.installer.message = message
             self.installer.speed_mb = speed
+
+    def _stage(self, message):
+        # Older pip can leave wheels in pip-unpack-* throughout installation.
+        self.downloading = False
+        self._show(message)
 
     def _transfer(self, received, total, now):
         if self.received == received:
@@ -852,15 +812,19 @@ class _PipProgress:
         amount = f'{received / (1024 ** 2):.1f}'
         if total:
             amount += f' / {total / (1024 ** 2):.1f}'
-        self._show(f'下载 {self.package or "依赖包"} · {amount} MB', speed)
+        if total and received >= total:
+            self._show(f'{self.package or "依赖包"} 下载完成 · {amount} MB')
+        else:
+            self._show(f'下载 {self.package or "依赖包"} · {amount} MB', speed)
         return True
 
     def line(self, text, now):
         # --progress-bar raw emits byte counters, including when total is unknown.
-        progress = re.fullmatch(r'Progress (\d+) of (\d+)', text)
+        progress = re.fullmatch(r'Progress (\d+) of (\d+|None)', text)
         if progress:
             self.raw = True
-            return self._transfer(int(progress[1]), int(progress[2]), now)
+            total = 0 if progress[2] == 'None' else int(progress[2])
+            return self.downloading and self._transfer(int(progress[1]), total, now)
         if not text or text == self.last_line:
             return False
         self.last_line = text
@@ -869,18 +833,25 @@ class _PipProgress:
                               ('Using cached ', '复用缓存'), ('Processing ', '处理')):
             if text.startswith(prefix):
                 # pip may print an absolute URL, local path or a package specifier.
-                item = text[len(prefix):].split(' (', 1)[0].split('?', 1)[0]
+                item = _installer_text(text[len(prefix):].split(' (', 1)[0])
                 self.package = item.replace('\\', '/').rsplit('/', 1)[-1][:90]
+                self.downloading = prefix in ('Collecting ', 'Downloading ')
                 self.received = self.last_sample = None
                 self._show(f'{label} {self.package}')
-                break
+                return True
         if text.startswith('Installing collected packages:'):
             count = len(text.partition(':')[2].split(','))
-            self._show(f'正在安装 {count} 个依赖包…')
+            self._stage(f'依赖已就绪，正在安装 {count} 个依赖包…')
+        elif text.startswith('Successfully installed'):
+            self._stage('Python 依赖安装成功，正在结束 pip 进程…')
+        elif text.startswith('Building wheels for collected packages:'):
+            self._stage('正在构建依赖包…')
         elif text.startswith('Building wheel for '):
-            self._show('正在准备 ' + text[len('Building wheel for '):].split(' (', 1)[0][:90])
-        elif text.startswith('Installing build dependencies'):
-            self._show('正在准备安装所需的构建依赖…')
+            self._stage('正在构建 ' + _installer_text(text[len('Building wheel for '):].split(' (', 1)[0])[:90])
+        elif text.startswith(('Installing build dependencies', 'Getting requirements to build wheel')):
+            self._stage('正在准备安装所需的构建依赖…')
+        elif text.startswith('Preparing metadata'):
+            self._stage('正在准备依赖包信息…')
         return True
 
     def sample(self, work, now):
@@ -889,7 +860,7 @@ class _PipProgress:
         for path, size in sizes.items():
             if size > self.sizes.get(path, 0):
                 changed = True
-                if not self.raw:
+                if self.downloading and not self.raw:
                     if self.package != path.name:
                         self.received = self.last_sample = None
                         self.package = path.name
@@ -934,9 +905,15 @@ class DependencyInstaller:
 
     def _log(self, text):
         with self.lock:
-            self.logs.append(text)
+            self.logs.append(_installer_text(text))
             if len(self.logs) > 200:
                 self.logs = self.logs[-200:]
+
+    def _stage(self, message):
+        with self.lock:
+            self.message = message
+            self.speed_mb = 0.0
+            self._log(message)
 
     @staticmethod
     def _terminate_proc(proc):
@@ -965,8 +942,10 @@ class DependencyInstaller:
         if self.cancel_event.is_set():
             raise RuntimeError('用户已取消安装。')
         with tempfile.TemporaryDirectory(prefix='mra-', ignore_cleanup_errors=True) as tmp:
-            env = dict(os.environ, TEMP=tmp, TMP=tmp, TMPDIR=tmp)
-            with log_path.open('wb') as sink:
+            # -u -X utf8 cover isolated Python. Also configure child build tools.
+            env = dict(os.environ, TEMP=tmp, TMP=tmp, TMPDIR=tmp, PYTHONUNBUFFERED='1',
+                       PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PIP_NO_COLOR='1')
+            with log_path.open('wb', buffering=0) as sink:
                 proc = subprocess.Popen(
                     cmd, stdout=sink, stderr=subprocess.STDOUT, env=env,
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
@@ -994,7 +973,7 @@ class DependencyInstaller:
                     raise RuntimeError('用户已取消安装。')
                 now = time.monotonic()
                 # A poll may stop in the middle of a line or a UTF-8 character.
-                lines = (pending + reader.read()).split(b'\n')
+                lines = (pending + reader.read()).replace(b'\r', b'\n').split(b'\n')
                 pending = lines.pop() if code is None else b''
                 for line in lines:
                     if progress.line(line.decode('utf-8', errors='replace').strip(), now):
@@ -1073,9 +1052,9 @@ class DependencyInstaller:
                 self._log('全部选定依赖已安装并验证通过。')
             except Exception as error:
                 with self.lock:
-                    self.error = str(error)
-                    self.message = '安装未完成：' + str(error)
-                self._log('错误：' + str(error))
+                    self.error = _installer_text(str(error))
+                    self.message = '安装未完成：' + self.error
+                self._log('错误：' + self.error)
             finally:
                 with _PROBE_LOCK:
                     _PROBE_CACHE.clear()
@@ -1104,7 +1083,7 @@ class DependencyInstaller:
             with self.lock:
                 self.mirror_name = mirror_label
                 self.message = f'正在从【{mirror_label}】下载 {label}…'
-            self._log(f'尝试源 {mirror_label}: {url}')
+            self._log(f'正在从{mirror_label}下载 {label or dest_path.name}。')
             try:
                 prev_url = meta_path.read_text(encoding='utf-8').strip() if meta_path.is_file() else ''
                 if part_path.is_file() and prev_url != url:
@@ -1197,8 +1176,7 @@ class DependencyInstaller:
                 if min_bytes and actual_size < min_bytes:
                     raise ValueError(f'下载文件过小（{actual_size} 字节），换用下一个源重试')
                 if expected_sha256:
-                    with self.lock:
-                        self.message = f'正在校验 {label} 的 SHA256…'
+                    self._stage(f'正在校验 {label} 的 SHA256…')
                     actual_sha = _sha256(part_path, self.cancel_event)
                     if actual_sha != expected_sha256.lower():
                         part_path.unlink(missing_ok=True)
@@ -1209,6 +1187,7 @@ class DependencyInstaller:
                     raise RuntimeError('用户已取消下载。')
                 meta_path.unlink(missing_ok=True)
                 part_path.replace(dest_path)
+                self._stage(f'{label or dest_path.name} 下载完成。')
                 return dest_path
             except Exception as err:
                 last_err = err
@@ -1218,44 +1197,8 @@ class DependencyInstaller:
                 continue
         raise RuntimeError(f'{label} 所有下载源均失败：{last_err}')
 
-    def _install_accelerator(self, backend, settings):
-        from engine.setup_acceleration import install
-        label = backend.upper()
-        with tempfile.TemporaryDirectory(prefix='miraa-accelerator-') as tmp:
-            def run_command(argv):
-                if self.cancel_event.is_set():
-                    raise RuntimeError('已取消安装。')
-                installing = '--target' in argv
-                with self.lock:
-                    self.mirror_name = 'PyTorch 官方源'
-                    self.message = (f'正在下载并安装 {label} 运行库，请稍候…' if installing
-                                    else f'正在验证 {label} 运行库…')
-                    self.progress = 5.0 if installing else 95.0
-                runner = self._pip_install if installing else self._run_pip_command
-                code = runner(argv, Path(tmp) / 'install.log')
-                if self.cancel_event.is_set():
-                    raise RuntimeError('已取消安装。')
-                if code:
-                    detail = self.logs[-1][:260] if self.logs else f'退出码 {code}'
-                    raise RuntimeError(f'{label} 运行库安装或验证失败。{detail}')
-
-            install(backend, run_command, python=_resolve_python_exe(settings))
-
     def _install_one(self, comp, profile, settings, force=False, step_idx=0, total_steps=1):
-        if comp in ('torch_cuda', 'torch_xpu'):
-            return self._install_accelerator(comp[6:], settings)
         models_root = Path(settings.get('models') or (BASE / 'models'))
-        if comp == 'torch_whisper':
-            dest = torch_whisper_path(settings)
-            if not force and _check_torch_whisper(settings)['ok'] and _sha256(dest, self.cancel_event) == TORCH_WHISPER_SHA256:
-                self._log('Whisper 通用模型校验通过，跳过下载。')
-                return
-            self._download_with_mirrors(
-                [('OpenAI 官方源', TORCH_WHISPER_URL)], dest, min_bytes=TORCH_WHISPER_BYTES,
-                expected_sha256=TORCH_WHISPER_SHA256, label='Whisper 通用模型 medium.pt',
-                step_idx=step_idx, total_steps=total_steps)
-            return
-
         if comp == 'whisper_model':
             target_dir = models_root / 'faster_whisper' / 'medium'
             target_dir.mkdir(parents=True, exist_ok=True)
@@ -1286,8 +1229,8 @@ class DependencyInstaller:
             staged = dest.with_suffix('.installing')
             self._download_with_mirrors(profile['demucs'], staged, min_bytes=DEMUCS_MIN_BYTES,
                                         label='HTDemucs 人声分离模型', step_idx=step_idx, total_steps=total_steps)
-            with staged.open('rb') as stream:
-                sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+            self._stage('正在校验 Demucs 模型的 SHA256…')
+            sha = _sha256(staged, self.cancel_event)
             if not sha.startswith(DEMUCS_SHA_PREFIX):
                 staged.unlink(missing_ok=True)
                 raise RuntimeError(f'Demucs 模型 SHA256 校验失败（{sha[:12]}），已删除本次下载。')
@@ -1304,8 +1247,7 @@ class DependencyInstaller:
                                             label='FFmpeg Windows 构建包', step_idx=step_idx, total_steps=total_steps, weight=0.85)
                 if self.cancel_event.is_set():
                     raise RuntimeError('用户已取消下载。')
-                with self.lock:
-                    self.message = '正在解压并校验 ffmpeg.exe 与 ffprobe.exe…'
+                self._stage('正在解压并校验 ffmpeg.exe 与 ffprobe.exe…')
                 stage_dir = tmp_dir / 'stage'
                 stage_dir.mkdir(parents=True, exist_ok=True)
                 extracted = {}
@@ -1341,6 +1283,7 @@ class DependencyInstaller:
             py_exe = _resolve_python_exe(settings)
             if not py_exe.is_file():
                 raise RuntimeError(f'未找到 Python 解释器：{py_exe}。请使用“启动Miraa助手.bat”或配置正确的 Python。')
+            self._stage('正在检查本机 Python 运行库…')
             py_tr, py_pr = _check_python_components(settings, force_probe=True)
             if force:
                 to_install = (
@@ -1356,7 +1299,7 @@ class DependencyInstaller:
                 )
                 to_install = [MODULE_TO_PACKAGE[m] for m in missing if m in MODULE_TO_PACKAGE]
             if not to_install:
-                self._log('对应 Python 运行库已通过导入自检，无需重新安装。')
+                self._stage('对应 Python 运行库已通过导入自检，无需重新安装。')
                 return
 
             py_flags = ['-I'] if py_exe.is_relative_to(BASE) else []
@@ -1399,7 +1342,7 @@ class DependencyInstaller:
                                 tail = log.read().decode('utf-8', errors='replace').splitlines()
                             detail = next((line for line in reversed(tail) if 'ERROR:' in line), '')
                             if detail:
-                                reason += ' · ' + detail[:250]
+                                reason += ' · ' + _installer_text(detail)[:250]
                 if self.cancel_event.is_set():
                     raise RuntimeError('用户已取消安装。')
                 failures.append(f'{mirror_label}：{reason}')
@@ -1409,8 +1352,8 @@ class DependencyInstaller:
 
             if self.cancel_event.is_set():
                 raise RuntimeError('用户已取消安装。')
+            self._stage('pip 安装完成，正在验证已安装的 Python 运行库…')
             with self.lock:
-                self.message = '正在验证已安装的 Python 运行库…'
                 self.indeterminate = True
             try:
                 ok, bad = _probe_python_imports(py_exe, force_probe=True)
@@ -1421,6 +1364,7 @@ class DependencyInstaller:
             if not ok or still_bad:
                 detail = '；'.join(f'{m}: {bad.get(m, "导入失败")}' for m in still_bad) or '解释器自检失败'
                 raise RuntimeError(f'依赖已下载但导入自检未通过（可能是系统缺少 VC++ 运行库或版本冲突）：{detail}')
+            self._stage('Python 运行库已通过导入验证。')
             with self.lock:
                 self.progress = 100 * (step_idx + 1) / total_steps
             return
