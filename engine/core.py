@@ -2,11 +2,10 @@
 from pathlib import Path
 import copy
 import hashlib
-import json
 import re
 import uuid
 
-VERSION = '0.3.1'
+from engine import VERSION
 
 
 def sha(data):
@@ -272,10 +271,3 @@ def write_cues_srt(cues, path):
     content = '\n\n'.join(f'{i+1}\n{stamp(s["start"])} --> {stamp(s["end"])}\n{s["text"]}'
                            for i,s in enumerate(cues)) + '\n'
     Path(path).write_text(content, encoding='utf-8')
-
-
-def write_preview(native, path, filename):
-    template = (Path(__file__).parent / 'preview.html').read_text(encoding='utf-8')
-    payload = json.dumps(native, ensure_ascii=False).replace('<', '\\u003c').replace('&','\\u0026')
-    text = template.replace('/*NATIVE_DATA*/null', payload).replace('/*OUTPUT_NAME*/"subtitle.json"', json.dumps(filename))
-    Path(path).write_text(text, encoding='utf-8')

@@ -20,9 +20,9 @@ import threading
 import time
 import uuid
 
+from engine import VERSION
 from subtitle_sync import synchronize_chinese
 
-VERSION = '0.3.1'
 SERVICE = '_myodrop._tcp.local.'
 
 
