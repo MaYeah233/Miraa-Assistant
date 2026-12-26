@@ -1,11 +1,37 @@
 ﻿$ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$runtime = Join-Path $root "runtime"
+$activeRuntime = Join-Path $root "runtime"
+$bundle = Join-Path $root "runtime-bundled"
 $temp = Join-Path $root "cache\bootstrap_tmp"
 
-New-Item -ItemType Directory -Path $runtime -Force | Out-Null
-New-Item -ItemType Directory -Path $temp -Force | Out-Null
+# Configure the bundled copy before making it live. Never merge it into a user's runtime.
+$offline = Test-Path -LiteralPath $bundle
+if ($offline) {
+    if ((Test-Path -LiteralPath "$activeRuntime\python.exe" -PathType Leaf) -and
+        (Test-Path -LiteralPath "$activeRuntime\Lib\site-packages\pip\__init__.py" -PathType Leaf)) {
+        exit 0
+    }
+    if (Test-Path -LiteralPath $activeRuntime) {
+        $existing = Get-Item -LiteralPath $activeRuntime -Force
+        if (-not $existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-ChildItem -LiteralPath $activeRuntime -Force | Select-Object -First 1)) {
+            throw "已有 runtime 不完整，已保留原文件。请先将 runtime 改名备份，再启动助手。"
+        }
+    }
+    foreach ($name in @("python.exe", "python311.dll", "python311.zip", "python311._pth",
+                        "Lib\site-packages\pip\__init__.py", "Lib\site-packages\pip\__main__.py")) {
+        if (-not (Test-Path -LiteralPath "$bundle\$name" -PathType Leaf)) {
+            throw "内置运行环境缺少 $name，请重新完整解压便携包。"
+        }
+    }
+    $runtime = $bundle
+} else {
+    # Source checkouts and older program-only archives still support online setup.
+    $runtime = $activeRuntime
+    New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -88,7 +114,7 @@ function Download-FromMirrors {
 }
 
 $pyExe = Join-Path $runtime "python.exe"
-if (-not (Test-Path $pyExe)) {
+if (-not $offline -and -not (Test-Path -LiteralPath $pyExe)) {
     Write-Host "=== 初次启动：正在自动下载最小 Python 3.11 运行环境（约 10 MB）==="
     $pyZip = Join-Path $temp "python-3.11.9-embed-amd64.zip"
     $pyMirrors = @(
@@ -136,6 +162,15 @@ os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
 os.environ['DO_NOT_TRACK'] = '1'
 '@
 [System.IO.File]::WriteAllText((Join-Path $libDir "sitecustomize.py"), $siteCustomize, (New-Object System.Text.UTF8Encoding $false))
+
+if ($offline) {
+    # A failed download in an older release can leave an empty directory.
+    if ([IO.Directory]::Exists($activeRuntime)) {
+        [IO.Directory]::Delete($activeRuntime, $false)
+    }
+    [IO.Directory]::Move($bundle, $activeRuntime)
+    exit 0
+}
 
 $pipInit = Join-Path $runtime "Lib\site-packages\pip\__init__.py"
 if (-not (Test-Path $pipInit)) {

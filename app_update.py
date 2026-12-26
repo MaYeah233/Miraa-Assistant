@@ -23,7 +23,7 @@ from file_batch import RollbackError, publish_files
 REPO = 'MaYeah233/Miraa-Assistant'
 RELEASES = f'https://github.com/{REPO}/releases'
 LATEST = f'https://api.github.com/repos/{REPO}/releases/latest'
-ASSET = 'Miraa-Assistant-win-x64.zip'
+ASSET = 'Miraa-Assistant-update-win-x64.zip'
 PREFIX = 'Miraa-Assistant/'
 MAX_ZIP = 8 * 1024 * 1024
 MAX_UNPACKED = 24 * 1024 * 1024
@@ -86,10 +86,10 @@ def latest():
         return Release(version, 0, '')
     asset = next((a for a in data['assets'] if a['name'] == ASSET and a['state'] == 'uploaded'), None)
     if not asset or not 0 < asset['size'] <= MAX_ZIP:
-        raise ValueError('没有可用的 Windows 便携包，请查看发布页。')
+        raise ValueError('没有可用的 Windows 更新包，请查看发布页。')
     digest = asset.get('digest') or ''
     if not re.fullmatch('sha256:[a-f0-9]{64}', digest):
-        raise ValueError('发布包缺少 GitHub 的 SHA-256 校验信息，已停止更新。')
+        raise ValueError('更新包缺少 GitHub 的 SHA-256 校验信息，已停止更新。')
     return Release(version, asset['size'], digest[7:])
 
 

@@ -51,12 +51,28 @@ class UpdateTests(unittest.TestCase):
     def test_reject_unstable_malformed_or_unverified_metadata(self):
         for changes in [{'prerelease': True}, {'draft': True}, {'tag_name': 'v1.0.0-rc1'},
                         {'tag_name': 'v1.0.0/../other'}, {'assets': []},
+                        {'assets': [dict(metadata()['assets'][0], name='Miraa-Assistant-win-x64.zip')]},
                         {'assets': [dict(metadata()['assets'][0], digest=None)]},
                         {'assets': [dict(metadata()['assets'][0], size=update.MAX_ZIP + 1)]}]:
             with self.subTest(changes=changes), patch.object(
                     update, '_fetch', return_value=json.dumps({**metadata(), **changes}).encode()):
                 with self.assertRaises(ValueError):
                     update.latest()
+
+    def test_update_download_selects_program_zip_in_either_asset_order(self):
+        path = build('v' + VERSION, self.root)
+        self.assertEqual(path.name, 'Miraa-Assistant-update-win-x64.zip')
+        data = path.read_bytes()
+        program = dict(metadata()['assets'][0], size=len(data), digest='sha256:' + hashlib.sha256(data).hexdigest())
+        portable = dict(program, name='Miraa-Assistant-win-x64.zip', size=update.MAX_ZIP + 1)
+        self.enterContext(patch.object(update, 'VERSION', '0.0.0'))
+        for assets in ([portable, program], [program, portable]):
+            info = dict(metadata(VERSION), assets=assets)
+            with self.subTest(first=assets[0]['name']), patch.object(
+                    update, '_fetch', side_effect=[json.dumps(info).encode(), data]) as fetch:
+                files = update.download(update.latest())
+                self.assertEqual(set(files), set(update.PROGRAM_FILES))
+                fetch.assert_called_with(f'{update.RELEASES}/download/v{VERSION}/{path.name}', len(data))
 
     def test_build_includes_program_only_and_checks_tag(self):
         out = self.root / 'dist'
@@ -88,6 +104,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_archive_cannot_replace_user_data_or_escape_root(self):
         for path in ('settings.json', 'advanced_queue.json', 'output/x.py', 'models/file.bin',
+                     'runtime/python.exe', 'runtime/Lib/site-packages/pip/__init__.py', 'runtime-bundled/python.exe',
                      '../escape.py', 'web/../settings.json', 'web/a.js:stream', 'engine/../../a.py',
                      'web\\index.html', '/web/index.html', 'web/FILE.JS', 'web/con.html', 'nul.py'):
             buf = io.BytesIO()
@@ -105,29 +122,34 @@ class UpdateTests(unittest.TestCase):
         original = {'web/index.html': b'old', 'engine/__init__.py': b'previous',
                     'settings.json': b'{}', 'advanced_queue.json': b'[]',
                     'models/medium.bin': b'weights', 'output/字幕.srt': b'work',
-                    'cache/audio/input.wav': b'cached', 'runtime/python.exe': b'py', 'bin/ffmpeg.exe': b'ff'}
+                    'cache/audio/input.wav': b'cached', 'bin/ffmpeg.exe': b'ff',
+                    'runtime/python.exe': b'py', 'runtime/python311._pth': b'custom paths',
+                    'runtime/Lib/site-packages/pip/__init__.py': b'local pip',
+                    'runtime/Lib/site-packages/custom.py': b'user package'}
         for name, data in original.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        files = {'web/index.html': b'new', 'engine/__init__.py': b'next', 'web/new.js': b'added'}
+        data = build('v' + VERSION, self.root / 'dist').read_bytes()
+        files = update.unpack(data, release_for(data))
+        self.enterContext(patch.object(update, 'VERSION', '0.0.0'))
 
         def restart(root, port, version, result):
             if result == 'updated':
-                self.assertEqual((root / 'web/index.html').read_bytes(), b'new')
+                self.assertEqual((root / 'web/index.html').read_bytes(), files['web/index.html'])
                 raise RuntimeError('startup failure')
-            self.assertEqual(version, VERSION)
+            self.assertEqual(version, '0.0.0')
             for name, data in original.items():
                 self.assertEqual((root / name).read_bytes(), data)
-            self.assertFalse((root / 'web/new.js').exists())
+            self.assertFalse((root / 'web/review.js').exists())
 
         with patch.object(update, '_restart', side_effect=restart) as launch:
-            update.install(self.root, 18765, '99.1.0', files)
+            update.install(self.root, 18765, VERSION, files)
         self.assertEqual([c.args[-1] for c in launch.call_args_list], ['updated', 'rollback'])
         self.assertFalse(list(self.root.rglob('.rollback-*')))
         with patch.object(update, '_restart') as launch:
-            update.install(self.root, 18765, '99.1.0', files)
-        launch.assert_called_once()
+            update.install(self.root, 18765, VERSION, files)
+        launch.assert_called_once_with(self.root.resolve(), 18765, VERSION, 'updated')
         for name, data in {**original, **files}.items():
             self.assertEqual((self.root / name).read_bytes(), data)
 
