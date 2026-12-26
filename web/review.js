@@ -196,16 +196,36 @@ const reviewEditor = (() => {
     };
     player.onplay = () => { stopClip(); showPlaying(true); };
     player.onpause = () => showPlaying(false);
-    player.onplaying = player.oncanplay = () => mediaMessage();
-    player.ontimeupdate = syncPlayback;
+    let audioCheckStart = null;
+    player.oncanplay = () => mediaMessage();
+    player.onplaying = () => {
+      mediaMessage();
+      // All aligned materials have audio. A browser can still play the picture
+      // and silently discard an unsupported audio track (e.g. AC-3 in MKV).
+      if (!player.videoWidth || fallback || !doc.fallback_url) return;
+      if (player.audioTracks?.length === 0 || player.mozHasAudio === false) return useFallback();
+      if (player.webkitAudioDecodedByteCount === 0) audioCheckStart = player.currentTime;
+    };
+    player.ontimeupdate = () => {
+      if (audioCheckStart !== null && !fallback && !player.paused && !player.seeking &&
+          player.currentTime - audioCheckStart >= .25) {
+        const start = audioCheckStart;
+        audioCheckStart = null;
+        // Count decoded bytes, not volume. A quiet intro still decodes audio.
+        if (player.webkitAudioDecodedByteCount === 0 && !player.muted && player.volume > 0) {
+          return useFallback(start);
+        }
+      }
+      syncPlayback();
+    };
     player.onended = () => {
       if (loop()) seek(startOf(index), true);
     };
-    function useFallback() {
+    function useFallback(start = position()) {
       const resume = !player.paused || el('Play').classList.contains('playing');
       fallback = true;
       mediaMessage('正在切换到 FFmpeg 兼容播放…');
-      seek(position(), resume);
+      seek(start, resume);
     }
     player.onerror = () => {
       if (!fallback && doc.fallback_url) return useFallback();

@@ -122,11 +122,10 @@ class ListeningUI(unittest.TestCase):
         self.page.locator('#rvClose').click()
         self.item.wait_for()
 
-    @unittest.skipUnless(shutil.which('ffmpeg'), '需要 FFmpeg')
-    def test_video_above_subtitles_with_compatibility_playback_and_seek(self):
-        video = self.folder / 'test.mkv'
+    def open_video(self, name, video_codec, audio_codec):
+        video = self.folder / name
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=160x90:d=6',
-                        '-f', 'lavfi', '-i', 'anullsrc=d=6', '-c:v', 'ffv1', '-c:a', 'pcm_s16le', str(video)],
+                        '-f', 'lavfi', '-i', 'anullsrc=d=6', '-c:v', video_codec, '-c:a', audio_codec, str(video)],
                        check=True, timeout=12)
         info = workflow.read_json(self.folder / 'material.json')
         workflow.write_json(self.folder / 'material.json', dict(info, video=video.name))
@@ -135,6 +134,32 @@ class ListeningUI(unittest.TestCase):
         player = self.panel.locator('video')
         player.wait_for()
         self.page.wait_for_function('document.querySelector("#rvMedia video").videoWidth === 160')
+        return player
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), '需要 FFmpeg')
+    def test_video_with_unsupported_audio_recovers_both_tracks(self):
+        # Chromium can decode the VP8 picture while silently dropping AC-3.
+        # Ordinary WebM with Opus must still play without transcoding.
+        for name, codec in [('original.webm', 'libopus'), ('surround.mkv', 'ac3')]:
+            with self.subTest(codec=codec):
+                player = self.open_video(name, 'libvpx', codec)
+                self.panel.locator('#rvList button').first.click()
+                self.page.wait_for_function('''() => {
+                    const m = document.querySelector('#rvMedia video');
+                    return !m.paused && m.videoWidth && m.currentTime > .5 &&
+                        m.webkitAudioDecodedByteCount > 0;
+                }''')
+                if codec == 'libopus':
+                    self.assertNotIn('&start=', player.get_attribute('src'))
+                self.assertEqual(player.evaluate('m => m.captureStream().getAudioTracks().length'), 1)
+                current = self.panel.locator('#rvList button').first
+                self.assertEqual(current.get_attribute('aria-current'), 'true')
+                self.panel.locator('#rvClose').click()
+                self.item.wait_for()
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), '需要 FFmpeg')
+    def test_video_above_subtitles_with_compatibility_playback_and_seek(self):
+        player = self.open_video('test.mkv', 'ffv1', 'pcm_s16le')
         self.assertIn('&start=', player.get_attribute('src'))
         self.assertLess(player.bounding_box()['y'], self.panel.locator('#rvList').bounding_box()['y'])
         self.panel.locator('#rvList button').nth(1).click()
