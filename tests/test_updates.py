@@ -92,7 +92,11 @@ class UpdateTests(unittest.TestCase):
                      'web\\index.html', '/web/index.html', 'web/FILE.JS', 'web/con.html', 'nul.py'):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, 'w') as package:
-                package.writestr(update.PREFIX + path, 'bad')
+                # On Windows ZipInfo normalizes backslashes in its constructor.
+                # Supply the actual raw member name after construction on every OS.
+                entry = zipfile.ZipInfo()
+                entry.filename = update.PREFIX + path
+                package.writestr(entry, 'bad')
             data = buf.getvalue()
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, '不允许'):
                 update.unpack(data, release_for(data))
