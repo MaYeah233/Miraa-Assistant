@@ -9,7 +9,7 @@
 <p>
   <img src="https://img.shields.io/badge/系统-Windows%2010%2F11%20x64-4b673b?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.11-4b673b?style=flat-square" alt="Python 3.11" />
-  <img src="https://img.shields.io/badge/推理模式-CPU-6b7c59?style=flat-square" alt="CPU 推理" />
+  <img src="https://img.shields.io/badge/推理模式-CPU%20%7C%20CUDA%20%7C%20Intel%20XPU-6b7c59?style=flat-square" alt="CPU、CUDA、Intel XPU" />
 </p>
 
 把电脑上的日语视频与字幕对齐成**逐词时间轴**，或者直接把电脑上的视频和现成字幕通过局域网传给手机端 Miraa。
@@ -25,7 +25,7 @@
 > - **素材自备（版权说明）**：为规避版权问题，本工具不提供也不内置任何视频、音频或歌词字幕文件，音视频与歌词素材均需自行准备。
 > - **占用约 3 GB**：如果你要制作日语逐词字幕，初始化补全全套依赖与大模型后，程序文件夹本身大概会占用 **3 GB 左右**（Whisper `medium` 约 1.43 GB + HTDemucs 约 80 MB + PyTorch 等运行库 + FFmpeg）；算上解码音频缓存和输出目录里的视频副本，建议所在分区提前预留 **5 GB 以上**可用空间。
 > - **只投送不占大空间**：如果电脑上已经有现成的 `日语逐词.json`，只用来“往手机投送”，初始化时选 **仅装投送必需项**，只需几 MB 基础通信库和 FFmpeg，不用下载大模型。
-> - **纯 CPU 推理**：目前所有语音对齐和人声分离都跑在 **CPU** 上（不包含独显/核显 GPU 加速），建议使用 16 GB 及以上内存。
+> - **默认 CPU 推理**。当前源码可选 [CUDA 或 Intel XPU 加速](#acceleration)，需要额外磁盘空间。已发布的 v0.4.1 便携包只提供 CPU 模式。
 > - **开发与非官方声明**：本项目为借助 **Codex** 辅助开发编写的第三方工具，与 Miraa 官方无关；仅供个人学习交流，请在下载后 **24 小时内** 删除。
 
 ---
@@ -42,7 +42,7 @@
 ```mermaid
 flowchart LR
     A["视频 / 音频 + 字幕"] --> B["人声分离 · HTDemucs (可选)"]
-    B --> C["日语逐词对齐 · Faster-Whisper"]
+    B --> C["日语逐词对齐 · Faster-Whisper 或 Whisper"]
     C --> D["结果包 (output/)"]
     D -.按需打开.-> R["内置校对与试听"]
     R -.保存.-> D
@@ -93,12 +93,10 @@ flowchart LR
 1. 下载 [Miraa-Assistant-win-x64.zip](https://github.com/MaYeah233/Miraa-Assistant/releases/latest/download/Miraa-Assistant-win-x64.zip)，完整解压到可写且空间充足的文件夹，例如 `D:\MiraaAssistant`。
 2. 双击运行 **`启动Miraa助手.bat`**。
    - 第一次打开时如果目录里没有 `runtime\`，会自动从国内镜像下载约 **10 MB** 的 Python 3.11.9 嵌入式环境并装好 `pip`（遇到杀软/防火墙提示请放行）。
-3. 浏览器会自动打开 `http://127.0.0.1:18765`，弹出 **初始化向导** ：
-   - **第 1 步**：看一眼当前缺什么（此时只是检查报告）。
-   - **第 2 步**：确认 FFmpeg（电脑上原本装过的话一般会自动找到；没有也没关系，下一步可一起下载）。
-   - **第 3 步**：选国内下载源——
-     - 只用来传现成视频给手机：**点「仅装投送必需项」**；
-     - 要把新视频和新字幕做成逐词包：**点「一键安装缺失项」**（完整大约需下载并占用 **3 GB** 空间）。
+3. 浏览器会自动打开 `http://127.0.0.1:18765`。当前源码的 **初始化设置** 会自动查找 FFmpeg，直接列出缺失组件。
+   - 点「安装缺失项」，在原页面查看进度。完整安装约占 3 GB。准备好后点「完成初始化」。
+   - 只投送现有视频和字幕时，展开「更多选项与检测详情」，点「仅装投送必需项」。这里也可以切换下载源、指定 FFmpeg 目录、查看检测结果或单独修复组件。
+   - 使用原版 v0.4.1 便携包时，依次点两次「下一步」，在第三步点「一键安装缺失项」。
 4. 之后把同组视频和字幕拖进网页（每次 1 组；多首歌请先各自点「加入批量队列」），点 **开始处理**；完成后切到 **投送** 页勾选并开传，手机 Miraa 点右上角 **＋ → Miraa 投送** 下载即可。
 
 **注意：视频文件和歌词文件需要自备**
@@ -116,6 +114,25 @@ python -X utf8 webui.py
 ```
 
 > 小提示：如果只用局域网投送功能，`pip install` 只需要装前 3 个库（`pycryptodome zeroconf ifaddr`）就行；非虚拟环境下用 `--user` 安装也可正常调用字幕处理子进程。
+
+<a id="acceleration"></a>
+
+### 可选硬件加速（源码测试版）
+
+保持默认设置就能沿用原来的 CPU 流程。打开网页后，助手会在独立进程里检查基础依赖。启动时不加载模型，也不检测加速设备。使用显卡时，每批任务开始前会先检测运行库，同一批任务复用加载好的模型。
+
+| 计算设备 | 自动匹配时的逐词对齐模型 | 歌曲模式人声分离 |
+| --- | --- | --- |
+| CPU（默认） | 优先使用 Faster-Whisper INT8，也能用通用模型 | HTDemucs CPU |
+| NVIDIA CUDA，例如 RTX 3070 | 优先使用 Faster-Whisper FP16，也能用通用模型 | HTDemucs CUDA |
+| Intel XPU，例如 358H 的核显 | 需要通用模型。仅有 Faster-Whisper 时用 CPU 对齐 | HTDemucs XPU |
+
+1. 在 Windows x64 上安装适配显卡的驱动，打开「高级 → 硬件加速」。已有运行环境可先点「检测加速环境」。按需展开「可选运行库与通用模型」，分别安装需要的运行库。助手会从 PyTorch 官方源下载匹配的 torch 和 torchaudio 2.11.0，分别放入 `runtime/accelerators/cuda` 和 `runtime/accelerators/xpu`。两套可以共存，每套请额外预留数 GB。参阅 [Intel GPU 驱动和 XPU 环境说明](https://docs.pytorch.org/docs/main/notes/get_start_xpu.html) 和 [Faster-Whisper 的 CUDA 要求](https://github.com/SYSTRAN/faster-whisper#gpu)。
+2. **想让三种设备共用一份对齐模型**，在初始化设置的「更多选项与检测详情」中先下载通用模型，完成后再点「安装缺失项」。已完成初始化也可在「高级」下载或导入 [OpenAI Whisper](https://github.com/openai/whisper) 多语言版 `medium.pt`（约 1.42 GiB）。助手会校验文件并保存至 `models/whisper/medium.pt`。它与 Faster-Whisper 的 `model.bin` 格式不同。仅有 `medium.pt` 时，助手会跳过另一份对齐权重，仍会安装基础 Python 运行库。歌曲模式另需 HTDemucs 权重。
+3. 点「检测加速环境」，检查设备名称和 PyTorch 计算结果。选择计算设备并保存。选择「自动选择」时优先满足对齐需求，歌曲模式下再考虑人声分离，条件相同时优先 CUDA。两个模型都已安装时，选「优先使用通用模型」可以固定用同一份权重对比设备。通用模型在 CPU 上可能明显更慢、占用更多内存。
+4. **实测显卡**时，先选对话模式，用同一段素材分别指定 CPU、CUDA、XPU。再切到歌曲模式，每次比较前勾选「下一批重新分离人声」。成功后会更新缓存。检测失败或运行时出错时，助手会尝试用 CPU 接着处理受影响的步骤。
+
+任务列表和结果目录的 `处理报告.json` 会显示实际设备。报告中的 `inference` 记录对齐设备 `alignment`、后端 `backend`、人声分离设备 `separation` 和回退原因 `fallbacks`。`cached` 表示复用了缓存，`skipped` 表示没有执行该步。`audio_seconds` 包含解码和可选的人声分离，`alignment_seconds` 是逐词对齐耗时，首次加载相应模型也计入其中。批次开始前的设备检测单独进行。
 
 <a id="updates"></a>
 
@@ -197,6 +214,11 @@ python -X utf8 webui.py
 
 **Q：提示 DLL 加载失败或依赖自检未通过？**
 > 程序会在目标 Python 里实际执行 `import` 自检。如果 `torch` 或 `ctranslate2` 报缺少 DLL，通常是因为当前系统缺少微软 **VC++ 运行库（Visual C++ Redistributable x64）**，装完后在 **高级 → 初始化与环境检查** 点一次 **重新检测** 或重装对应运行库即可。
+
+**Q：安装 PyTorch 等依赖时，为什么有时只显示正在下载的文件？**
+> 修复版安装器使用 pip 一次完成解析、下载和安装。依赖总量尚未确定时，界面显示当前包名和可取得的传输数据。已知总量的模型下载仍显示百分比。
+>
+> 普通 Python 依赖安装期间，只要 pip 仍有新进度或本次下载的临时文件仍在增长，就不会因累计时长而被中断。连续 10 分钟没有进展，或 pip 返回失败时，助手会按下载源配置尝试下一个镜像。单次网络请求仍有独立的超时和重试机制。手动取消会停止安装。重试时会重新检查缺失项，并允许 pip 复用有效缓存。
 
 **Q：自动对齐完了，但有几句歌词的词时间还是飘了一点？**
 > 在已完成的任务或“投送”列表里点「校对与试听」，选中词语，拖动波形标线后试听，确认后点「保存校对」。下次投送会自动读取保存的结果。

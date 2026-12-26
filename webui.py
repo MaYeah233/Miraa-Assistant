@@ -30,6 +30,7 @@ from dependency_manager import (
     sync_active_ffmpeg,
 )
 from drop_protocol import DropServer, Material, network_addresses
+from engine import devices
 from library import report_items, scan_library
 from review import Review
 from runtime_config import load_settings, save_settings
@@ -47,7 +48,7 @@ JSON_TYPES = [('原生逐词字幕', '*.json'), ('所有文件', '*.*')]
 SRT_TYPES = [('中文 SRT', '*.srt'), ('所有文件', '*.*')]
 REPORT_TYPES = [('处理报告', '*.json'), ('所有文件', '*.*')]
 FFMPEG_TYPES = [('FFmpeg 可执行文件', 'ffmpeg.exe'), ('可执行文件', '*.exe'), ('所有文件', '*.*')]
-PTH_TYPES = [('Demucs 权重文件', '*.th *.pt *.pth'), ('所有文件', '*.*')]
+PTH_TYPES = [('模型权重文件', '*.th *.pt *.pth'), ('所有文件', '*.*')]
 
 
 def clean_path_str(value):
@@ -113,6 +114,7 @@ class WebController:
         self.update = {'phase': 'idle', 'result': update_result}
         self.last_dep_error = None
         self.init_cache = None
+        self.probing_devices = False
         self.installer = DependencyInstaller(
             self._get_settings_snapshot,
             on_complete=self._on_install_complete,
@@ -122,7 +124,8 @@ class WebController:
         self.cleanup_old_uploads()
         self.refresh_network()
         self.refresh_library()
-        self.refresh_init_status()
+        # The page requests /api/init/status after rendering. Don't block startup
+        # on importing the entire inference stack or probe GPUs at launch.
         if self.settings.get('check_updates') is True and not update_result:
             self.check_updates()
 
@@ -191,7 +194,8 @@ class WebController:
 
     def _on_install_complete(self):
         self.refresh_network(prefer_best=not self.address_user_chosen)
-        self.refresh_init_status(force_probe=True)
+        # DependencyInstaller invalidates the import cache before this callback.
+        self.refresh_init_status()
 
     def refresh_init_status(self, force_probe=False):
         with self.lock:
@@ -204,6 +208,11 @@ class WebController:
         status['should_open_wizard'] = (not has_config) or (not initialized)
         status['custom_ffmpeg'] = custom_ffmpeg
         status['installer'] = self.installer.get_state()
+        status['accelerators'] = {
+            key: (devices.overlay_path(key) / 'torch' / '__init__.py').is_file()
+            for key in devices.GPU_TYPES
+        }
+        status['can_install_accelerators'] = sys.platform == 'win32' and sys.maxsize > 2**32
         with self.lock:
             if by_id['ffmpeg']['ok']:
                 self.settings['ffmpeg'] = by_id['ffmpeg']['path']
@@ -282,6 +291,8 @@ class WebController:
                     'address': self.selected_address,
                     'copy_video': bool(self.settings.get('copy_video', True)),
                     'mode': self.settings.get('mode', 'song'),
+                    'device': self.settings['device'],
+                    'alignment_model': self.settings['alignment_model'],
                     'check_updates': self.settings.get('check_updates') is True,
                 },
                 'addresses': [{'label': label, 'address': addr} for label, addr in self.addresses],
@@ -333,6 +344,13 @@ class WebController:
 
     def _apply_settings(self, payload, persist=True):
         with self.lock:
+            if 'device' in payload and payload['device'] not in devices.DEVICE_CHOICES:
+                raise ValueError('请选择可用的计算设备。')
+            if 'alignment_model' in payload and payload['alignment_model'] not in devices.MODEL_CHOICES:
+                raise ValueError('请选择可用的对齐模型。')
+            for key in ('device', 'alignment_model'):
+                if key in payload:
+                    self.settings[key] = payload[key]
             if 'device_name' in payload:
                 self.settings['device_name'] = str(payload['device_name']).strip() or 'Miraa助手'
             if 'copy_video' in payload:
@@ -401,6 +419,8 @@ class WebController:
         with self.lock:
             if self.processing:
                 raise ValueError('已有处理任务正在运行。')
+            if self.probing_devices or self.installer.get_state()['active']:
+                raise ValueError('请等待硬件检测或依赖安装完成。')
             pending = [job for job in self.jobs if job['status'] not in ('完成',)]
             if not pending:
                 raise ValueError('请添加视频和字幕。已完成的任务可移除后重新添加。')
@@ -411,7 +431,7 @@ class WebController:
             manifest = BASE / 'logs' / (token + '.json')
             write_json(manifest, {
                 'jobs': pending,
-                'settings': self.settings,
+                'settings': {**self.settings, 'refresh_vocals': payload.get('refresh_vocals') is True},
                 'output': str(self.output),
                 'cancel_file': str(cancel_file),
             })
@@ -459,7 +479,10 @@ class WebController:
         should_refresh = False
         with self.lock:
             job = next((item for item in self.jobs if item['id'] == event.get('job')), None)
-            if kind in ('started', 'progress'):
+            if kind == 'device':
+                self.status = event.get('message', '')
+                self.note(self.status)
+            elif kind in ('started', 'progress'):
                 msg = event.get('message', '处理中')
                 self.status = msg
                 if job:
@@ -470,6 +493,7 @@ class WebController:
                 if job:
                     job['status'] = '完成'
                     job['output'] = event.get('output', '')
+                    job['inference'] = event.get('inference', {})
                 self.status = '已保存：' + event.get('output', '')
                 should_refresh = True
             elif kind in ('failed', 'cancelled'):
@@ -912,6 +936,17 @@ class WebController:
         raise ValueError('找不到已完成的素材，请刷新列表。')
 
     def handle_api(self, method, path, query, payload):
+        if method == 'POST' and path == '/api/devices/probe':
+            with self.lock:
+                if self.probing_devices or self.processing or self.installer.get_state()['active']:
+                    raise ValueError('请等待当前处理、检测或安装完成。')
+                self.probing_devices = True
+                settings = dict(self.settings)
+            try:
+                return 200, {key: devices.probe(settings, key) for key in devices.GPU_TYPES}
+            finally:
+                with self.lock:
+                    self.probing_devices = False
         if method == 'POST' and path == '/api/update/check':
             return 200, self.check_updates()
         if method == 'POST' and path == '/api/update/install':
@@ -997,13 +1032,15 @@ class WebController:
         if method == 'POST' and path == '/api/init/install':
             mirror = payload.get('mirror_profile') or self.settings.get('mirror_profile', 'auto_cn')
             with self.lock:
+                if self.processing or self.probing_devices:
+                    raise ValueError('请等待字幕处理或硬件检测完成。')
                 self.settings['mirror_profile'] = mirror
                 save_settings(self.settings)
-            inst = self.installer.start(
-                payload.get('target', 'all_missing'),
-                mirror_profile=mirror,
-                force=bool(payload.get('force', False)),
-            )
+                inst = self.installer.start(
+                    payload.get('target', 'all_missing'),
+                    mirror_profile=mirror,
+                    force=bool(payload.get('force', False)),
+                )
             return 200, {'installer': inst, 'init_status': self.refresh_init_status()}
         if method == 'POST' and path == '/api/init/cancel':
             self.installer.cancel()

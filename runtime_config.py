@@ -18,6 +18,8 @@ DEFAULT_SETTINGS = {
     'address': '',
     'copy_video': True,
     'mode': 'song',
+    'device': 'cpu',
+    'alignment_model': 'auto',
     'custom_ffmpeg': '',
     'mirror_profile': 'auto_cn',
     'initialized': False,
@@ -82,12 +84,17 @@ def load_settings():
         data = dict(DEFAULT_SETTINGS)
     for k, v in DEFAULT_SETTINGS.items():
         data.setdefault(k, v)
+    from engine.devices import DEVICE_CHOICES, MODEL_CHOICES
+    if data['device'] not in DEVICE_CHOICES:
+        data['device'] = 'cpu'
+    if data['alignment_model'] not in MODEL_CHOICES:
+        data['alignment_model'] = 'auto'
     if data.get('portable', True):
         data['portable'] = True
         data.update({name: str(BASE / value) for name, value in PATHS.items()})
         bundled_py = BASE / PATHS['python']
         if not bundled_py.is_file() and sys.executable and Path(sys.executable).is_file():
-            data['python'] = str(Path(sys.executable).resolve())
+            data['python'] = str(Path(sys.executable).absolute())
 
     custom = (data.get('custom_ffmpeg') or '').strip()
     if custom:

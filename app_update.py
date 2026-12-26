@@ -33,6 +33,7 @@ PROGRAM_FILES = (
     'file_batch.py', 'library.py', 'process_worker.py', 'review.py',
     'runtime_config.py', 'subtitle_sync.py', 'app_update.py',
     'engine/__init__.py', 'engine/alignment.py', 'engine/core.py',
+    'engine/devices.py', 'engine/setup_acceleration.py',
     'web/icon.png', 'web/index.html', 'web/review.css', 'web/review.js',
 )
 

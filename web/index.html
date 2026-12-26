@@ -498,6 +498,25 @@ input[readonly] {
   transition: width 0.25s ease;
 }
 
+.progress-fill.indeterminate {
+  width: calc(100% / 3);
+  transition: none;
+  animation: install-sweep 1.4s ease-in-out infinite alternate;
+}
+@keyframes install-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(200%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #installerBar, #wizInstallBar { transition: none; }
+  .progress-fill.indeterminate {
+    animation: none;
+    width: 100%;
+    background: repeating-linear-gradient(115deg, var(--progress) 0 6px, transparent 6px 12px);
+  }
+}
+#installerMsg, #installerSub, #wizInstallSub { overflow-wrap: anywhere; }
+
 .status-text {
   margin: 10px 0 14px;
   font-size: 13.5px;
@@ -529,6 +548,15 @@ input[readonly] {
 }
 #updateProgress::backdrop { background: rgba(15, 22, 12, .45); }
 #updateProgress p { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin: 10px 0 0; }
+
+#acceleratorSetup { margin-top: 12px; border-top: 1px solid var(--item-border); padding-top: 12px; }
+#acceleratorSetup summary { font-size: 13px; font-weight: 600; color: var(--section); cursor: pointer; }
+.gpu-info { margin: 8px 0; line-height: 1.6; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+#probeResult { white-space: pre-line; }
+#probeResult:empty { display: none; }
+.gpu-row { padding-top: 10px; }
+.gpu-row strong { font-size: 13px; flex: 1 1 126px; }
+.gpu-row .badge { white-space: nowrap; }
 
 .log-box {
   background: var(--log-bg);
@@ -699,24 +727,122 @@ input[readonly] {
   gap: 10px;
   flex-wrap: wrap;
 }
-.wizard-steps {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
+/* First-run setup */
+#initWizardModal { padding: 12px; backdrop-filter: blur(8px); }
+#initWizardModal [hidden] { display: none; }
+#initWizardModal .modal-card {
+  --gutter: clamp(16px, 4vw, 28px);
+  max-width: 630px; max-height: min(92dvh, 800px); min-width: 0;
+  box-shadow: 0 24px 80px #0003;
 }
-.wizard-step-pill {
-  flex: 1;
-  text-align: center;
-  padding: 7px 10px;
-  border-radius: 12px;
-  background: var(--card);
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 700;
+.setup-head, .setup-path, .setup-row, .setup-list summary {
+  display: flex; align-items: center; gap: 10px;
 }
-.wizard-step-pill.active {
-  background: var(--accent);
-  color: var(--accent-text);
+.setup-head { padding: 22px var(--gutter) 0; color: var(--muted); font-size: 14px; }
+.setup-head h2 { margin: 0; font-size: 17px; color: var(--text); }
+.setup-head span { border-left: 1px solid var(--item-border); padding-left: 10px; line-height: 1.15; }
+#wizBody { padding: 22px var(--gutter) 24px; overscroll-behavior: contain; flex: 0 1 auto; }
+#wizBody h3 { margin: 0; font-size: 21px; line-height: 1.4; }
+#wizBody p, .setup-note { margin: 5px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#wizBody label { font-weight: 600; font-size: 13px; }
+#wizBody select, #wizBody input { font-size: 13px; padding: 9px 11px; }
+.setup-list {
+  margin-top: 18px; border-radius: 16px; border: 1px solid var(--item-border);
+  background: var(--nav-bg); overflow: hidden;
+}
+.setup-list:empty { display: none; }
+.setup-row { padding: 0 15px; }
+.setup-row + .setup-row { border-top: 1px solid var(--item-border); }
+.setup-row details { flex: 1; min-width: 0; }
+.setup-list summary { padding: 13px 0; list-style: none; cursor: pointer; font-size: 13.5px; }
+.setup-list summary::-webkit-details-marker { display: none; }
+.setup-list summary::after {
+  content: ""; width: 6px; height: 6px; flex: 0 0 6px;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; margin: 0 3px 3px;
+  transform: rotate(45deg);
+}
+.setup-list details[open] summary::after { transform: rotate(225deg); margin-bottom: -3px; }
+.setup-list summary:hover strong { color: var(--section); }
+.setup-list summary strong { font-weight: 600; }
+.setup-status { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.setup-status.ready { color: var(--badge-ok-text); }
+.setup-status.missing { color: var(--badge-warn-text); }
+.setup-status::before { content: "●"; margin-right: 6px; font-size: 9px; vertical-align: 1px; }
+.setup-status.ready::before { content: "✓"; font-size: 12px; font-weight: bold; }
+#wizBody .dep-meta {
+  color: var(--muted); padding: 0 0 13px;
+  line-height: 1.65; word-break: normal; overflow-wrap: anywhere; white-space: pre-line;
+}
+#wizBody .setup-technical { font-size: 13px; margin: 12px 0 18px; color: var(--muted); }
+.setup-technical summary { cursor: pointer; width: fit-content; }
+.setup-technical summary:hover { color: var(--text); }
+#wizBody .setup-technical .dep-meta { padding: 8px 0 0; }
+#wizInstallList .btn { padding: 5px 10px; font-size: 12px; }
+#wizInstallList .btn-row { gap: 5px; }
+#wizInstallProgress {
+  background: var(--card); margin-bottom: 18px; padding: 15px;
+  border-radius: 14px; font-size: 13px;
+}
+#wizInstallMsg { flex: 1; overflow-wrap: anywhere; }
+#wizInstallProgress .progress-track { margin: 10px 0; }
+#wizInstallProgress .setup-note { font-size: 12px; }
+#wizBody #wizFailure { color: var(--danger-text); margin-bottom: 0; }
+#initWizardModal .modal-foot { padding: 15px var(--gutter); flex-wrap: nowrap; gap: 9px; }
+#initWizardModal #wizardSkipFootBtn {
+  margin-right: auto; padding: 8px 0; border: none; background: none;
+  color: var(--muted); font-weight: 500;
+}
+#initWizardModal #wizardSkipFootBtn:hover { color: var(--text); }
+body:has(#initWizardModal.show) { overflow: hidden; }
+#initWizardModal.show ~ .toast { z-index: 121; bottom: 18px; max-width: calc(100vw - 48px); overflow-wrap: anywhere; }
+#wizHeadline { outline: none; }
+#wizHeadline.ready { color: var(--section); }
+#wizPending { margin: 18px 0; }
+.setup-pending {
+  display: grid; grid-template-columns: 35px 1fr auto; align-items: center;
+  padding: 13px 16px; gap: 12px;
+}
+.setup-pending + .setup-pending { border-top: 1px solid var(--item-border); }
+.setup-icon {
+  display: grid; place-items: center; width: 35px; height: 35px;
+  border-radius: 10px; background: var(--card); color: var(--section);
+}
+.setup-icon svg {
+  width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.setup-pending strong { font-weight: 600; font-size: 14px; }
+.setup-pending small { display: block; font-size: 12px; color: var(--muted); }
+.setup-size { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#wizOptions { margin-top: 17px; font-size: 13px; }
+#wizOptions > summary { width: fit-content; color: var(--muted); cursor: pointer; }
+#wizOptions > summary:hover { color: var(--text); }
+#wizControls { border: 0; margin: 0; padding: 0; min-width: 0; }
+#wizControls label, #wizControls h4 { display: block; font-size: 13px; margin: 15px 0 7px; font-weight: 600; }
+#wizControls select { width: 100%; }
+#wizControls .btn-row { margin-top: 9px; }
+#wizInstallList { margin-top: 0; }
+#wizInstallList .btn-row { margin: 0; }
+#wizInstallProgress { margin-top: 18px; }
+#wizInstallSub { margin: 0 auto 0 0; }
+#wizPercent { color: var(--section); font-weight: 600; font-variant-numeric: tabular-nums; }
+#initWizardModal .modal-foot { justify-content: flex-end; }
+@media (max-width: 530px) {
+  .setup-head { padding-top: 16px; }
+  #wizBody { padding-block: 16px; }
+  #wizBody h3 { font-size: 19px; }
+  .setup-pending { grid-template-columns: 29px 1fr auto; gap: 9px; padding: 12px 11px; }
+  .setup-icon { width: 29px; height: 29px; }
+  .setup-icon svg { width: 17px; height: 17px; }
+  .setup-row { padding: 0 11px; gap: 0; align-items: stretch; flex-direction: column; }
+  .setup-list summary { gap: 6px; font-size: 13px; padding: 10px 0; }
+  #wizInstallList .btn-row { padding-bottom: 10px; }
+  #initWizardModal .modal-foot .btn { font-size: 13px; padding: 8px 10px; }
+}
+@media (max-height: 550px) {
+  .setup-head { padding-top: 10px; }
+  #initWizardModal .modal-foot { padding-block: 10px; }
+  #initWizardModal .modal-card { max-height: calc(100dvh - 24px); }
 }
 @media (max-width: 700px) {
   .arch-grid { grid-template-columns: 1fr; }
@@ -1058,7 +1184,7 @@ input[readonly] {
             <span id="initSummaryText" style="font-size:13px;color:var(--muted);flex:1">查看各项组件的安装状态，如果有缺失或损坏可以在这里安装或重装</span>
             <button class="btn sm" id="toggleInitDetailsBtn" type="button" aria-expanded="false">展开详情</button>
             <button class="btn sm" id="recheckDepsBtn">重新检测</button>
-            <button class="btn sm primary" id="openWizardBtn">打开初始化向导</button>
+            <button class="btn sm primary" id="openWizardBtn">打开初始化设置</button>
           </div>
           <div class="arch-grid">
             <div class="arch-box">
@@ -1075,7 +1201,9 @@ input[readonly] {
               <strong id="installerMsg" style="font-size:13px">准备安装…</strong>
               <button class="btn sm danger" id="cancelInstallBtn">取消</button>
             </div>
-            <div class="progress-track"><div class="progress-fill" id="installerBar"></div></div>
+            <div class="progress-track" role="progressbar" aria-label="安装进度" aria-describedby="installerMsg installerSub">
+              <div class="progress-fill" id="installerBar"></div>
+            </div>
             <div id="installerSub" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
           </div>
           <div id="initDetailsPanel" style="display:none">
@@ -1121,6 +1249,51 @@ input[readonly] {
               <button type="button" class="seg-opt" data-mode="dialogue">对话：直接对齐</button>
             </div>
           </div>
+        </div>
+
+        <div class="section-label">硬件加速</div>
+        <div class="card" id="acceleratorCard">
+          <div class="field-row">
+            <label class="field-label" for="optDevice">计算设备</label>
+            <select id="optDevice">
+              <option value="cpu">CPU（默认）</option>
+              <option value="auto">自动选择</option>
+              <option value="cuda">NVIDIA CUDA</option>
+              <option value="xpu">Intel XPU（核显或独显）</option>
+            </select>
+            <button class="btn sm" id="probeDevices">检测加速环境</button>
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="optAlignmentModel">逐词对齐模型</label>
+            <select id="optAlignmentModel">
+              <option value="auto">自动匹配设备与已有模型</option>
+              <option value="torch">优先使用通用模型（PyTorch）</option>
+            </select>
+          </div>
+          <p class="gpu-info" id="deviceHint"></p>
+          <p class="gpu-info" role="status" id="probeResult"></p>
+          <label class="toggle-row" id="refreshVocalsRow">
+            <input type="checkbox" id="refreshVocals">
+            <span>下一批重新分离人声（跳过已有缓存，便于比较设备）</span>
+          </label>
+          <details id="acceleratorSetup">
+            <summary>可选运行库与通用模型</summary>
+            <p class="gpu-info">两套运行库可分别安装，下载量可能达数 GB。已自行安装的环境可先检测。Intel XPU 对齐需通用模型，CUDA 可复用 Faster-Whisper。</p>
+            <div class="btn-row gpu-row">
+              <strong>NVIDIA CUDA</strong><span class="badge" id="cudaStatus"></span>
+              <button class="btn sm" id="installCuda">安装运行库</button>
+            </div>
+            <div class="btn-row gpu-row">
+              <strong>Intel XPU</strong><span class="badge" id="xpuStatus"></span>
+              <button class="btn sm" id="installXpu">安装运行库</button>
+            </div>
+            <div class="btn-row gpu-row">
+              <strong>通用模型 · medium.pt</strong><span class="badge" id="sharedStatus"></span>
+              <button class="btn sm" id="importShared">导入本地文件…</button>
+              <button class="btn sm" id="installShared">下载 1.42 GiB</button>
+            </div>
+            <p class="gpu-info" id="gpuSetupHint"></p>
+          </details>
         </div>
 
         <div class="section-label">投送网络</div>
@@ -1190,82 +1363,67 @@ input[readonly] {
   </main>
 </div>
 
-<div class="modal-backdrop" id="initWizardModal" role="dialog" aria-modal="true">
+<div class="modal-backdrop" id="initWizardModal" role="dialog" aria-modal="true" aria-labelledby="wizHeadline" aria-describedby="wizIntro">
   <div class="modal-card">
-    <div class="modal-head">
-      <div>
-        <h2>Miraa助手 · 初始化向导</h2>
-        <p>首次使用前，请按步骤检查本机运行环境，并按需配置工具与模型。</p>
-      </div>
+    <div class="setup-head">
+      <img src="/icon.png" alt="" width="28" height="28">
+      <h2>Miraa 助手</h2><span>初始化设置</span>
     </div>
-    <div class="modal-body">
-      <div class="wizard-steps">
-        <div class="wizard-step-pill active" data-wstep="1">1. 环境检查报告</div>
-        <div class="wizard-step-pill" data-wstep="2">2. 配置 FFmpeg</div>
-        <div class="wizard-step-pill" data-wstep="3">3. 安装或修复依赖</div>
+    <div class="modal-body" id="wizBody">
+      <h3 id="wizHeadline" role="status" tabindex="-1">正在检查运行环境…</h3>
+      <p id="wizIntro"></p>
+      <div id="wizInstallProgress" hidden>
+        <div class="btn-row">
+          <strong id="wizInstallMsg"></strong>
+          <span id="wizPercent"></span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-label="安装进度" aria-describedby="wizInstallMsg wizInstallSub" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-fill" id="wizInstallBar"></div>
+        </div>
+        <div class="setup-path">
+          <span id="wizInstallSub" class="setup-note"></span>
+          <button class="btn sm" id="wizCancelInstallBtn">取消安装</button>
+        </div>
+        <details class="setup-technical" id="wizFailure" hidden>
+          <summary>查看错误详情</summary>
+          <div class="dep-meta" id="wizFailureText"></div>
+        </details>
       </div>
-
-      <div id="wizardStep1">
-        <div class="drop-banner" style="margin-bottom:12px">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-          <span>这是当前电脑的环境检查报告（本页只显示缺失项，不执行安装）。请点击右下角<strong>「下一步」</strong>配置 FFmpeg 并开始安装缺失组件。</span>
-        </div>
-        <div class="arch-grid">
-          <div class="arch-box">
-            <h4>字幕处理</h4>
-            <p>需要 Python 运行库、FFmpeg 和语音识别模型（歌曲模式还需人声分离模型）。</p>
-          </div>
-          <div class="arch-box">
-            <h4>局域网投送</h4>
-            <p>仅需 Python 基础库和 FFmpeg。如果只投送已处理好的视频，可跳过大模型下载。</p>
-          </div>
-        </div>
-        <div class="dep-list" id="wizardDepSummary"></div>
-      </div>
-
-      <div id="wizardStep2" style="display:none">
-        <p style="margin-top:0;color:var(--muted);font-size:13.5px">系统会自动查找包内 <code>bin/</code> 或电脑 <code>PATH</code> 中的 FFmpeg；若你安装在其他目录，可手动指定并测试。</p>
-        <div class="card" style="margin-bottom:10px">
-          <div style="font-size:13px;font-weight:700;margin-bottom:6px">当前检测状态：<span id="wizFfmpegStatus">检测中…</span></div>
-          <div id="wizFfmpegDetail" style="font-size:12.5px;color:var(--muted);word-break:break-all"></div>
-        </div>
-        <div class="field-row">
-          <span class="field-label">指定 FFmpeg 目录</span>
-          <input type="text" id="wizFfmpegInput" placeholder="选择包含 ffmpeg.exe 的文件夹，或留空自动发现">
-          <button class="btn sm" id="wizPickFfmpegDirBtn">选目录…</button>
-        </div>
-        <div class="btn-row" style="margin-top:10px">
-          <button class="btn sm primary" id="wizTestFfmpegBtn">测试并应用</button>
-          <button class="btn sm" id="wizAutoFfmpegBtn">恢复自动发现</button>
-          <button class="btn sm" id="wizDownloadFfmpegBtn">从国内源下载 FFmpeg</button>
-        </div>
-      </div>
-
-      <div id="wizardStep3" style="display:none">
-        <div class="field-row" style="margin-bottom:12px">
-          <span class="field-label">下载镜像源</span>
+      <div class="setup-list" id="wizPending"></div>
+      <details id="wizOptions">
+        <summary>更多选项与检测详情</summary>
+        <fieldset id="wizControls">
+          <label for="wizMirrorSelect">下载源</label>
           <select id="wizMirrorSelect"></select>
-          <button class="btn sm" id="wizInstallShareBtn">仅装投送必需项</button>
-          <button class="btn sm primary" id="wizInstallAllBtn">一键安装缺失项</button>
-        </div>
-        <div id="wizInstallProgress" style="display:none;margin-bottom:12px;padding:12px;border-radius:14px;background:var(--card)">
-          <div class="btn-row" style="justify-content:space-between;margin-bottom:6px">
-            <strong id="wizInstallMsg" style="font-size:13px">准备中…</strong>
-            <button class="btn sm danger" id="wizCancelInstallBtn">取消</button>
+          <div class="btn-row">
+            <button class="btn sm" id="wizInstallShareBtn">仅装投送必需项</button>
+            <button class="btn sm" id="wizRecheck">重新检测</button>
           </div>
-          <div class="progress-track"><div class="progress-fill" id="wizInstallBar"></div></div>
-          <div id="wizInstallSub" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
-        </div>
-        <div class="dep-list" id="wizInstallList"></div>
-      </div>
+          <div class="btn-row" id="wizSharedRow">
+            <button class="btn sm" id="wizShared">下载通用模型 · 1.42 GiB</button>
+            <span class="setup-note">使用 Intel XPU 对齐时，先下载通用模型，再安装其余缺失项。</span>
+          </div>
+          <label for="wizFfmpegInput">FFmpeg 目录</label>
+          <div class="setup-path">
+            <input type="text" id="wizFfmpegInput" placeholder="留空时自动查找">
+            <button class="btn sm" id="wizPickFfmpegDirBtn">选择目录…</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn sm" id="wizTestFfmpegBtn">测试并应用</button>
+            <button class="btn sm" id="wizAutoFfmpegBtn">恢复自动查找</button>
+          </div>
+          <h4>检测详情与单项修复</h4>
+          <div class="setup-list" id="wizInstallList"></div>
+        </fieldset>
+      </details>
     </div>
     <div class="modal-foot">
-      <button class="btn sm" id="wizardSkipFootBtn">跳过，稍后在“高级”设置</button>
-      <div class="btn-row">
-        <button class="btn sm" id="wizardPrevBtn" style="display:none">上一步</button>
-        <button class="btn sm primary" id="wizardNextBtn">下一步</button>
-        <button class="btn sm primary" id="wizardFinishBtn" style="display:none">完成初始化</button>
-      </div>
+      <button class="btn" id="wizardSkipFootBtn" title="稍后可在「高级」打开初始化设置">稍后设置</button>
+      <button class="btn primary" id="wizInstallAllBtn" disabled>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+        安装缺失项
+      </button>
+      <button class="btn primary" id="wizardFinishBtn" hidden>完成初始化</button>
     </div>
   </div>
 </div>
@@ -1310,7 +1468,6 @@ let selectedManualIdx = -1;
 let settingsDirty = false;
 let toastTimer = null;
 let initStatus = null;
-let wizardStep = 1;
 let wizardCheckedOnBoot = false;
 let shownDepErrKey = '';
 let initDetailsUserPref = null;
@@ -1385,15 +1542,93 @@ function setLayout(layout) {
 
 function setMode(mode) {
   currentMode = mode;
+  $('refreshVocalsRow').style.display = mode === 'song' ? '' : 'none';
   document.querySelectorAll('#modeSeg .seg-opt').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.mode === mode);
   });
 }
 
+let probing = false;
+function renderAccelerators() {
+  const device = $('optDevice').value;
+  const shared = initStatus?.torch_whisper;
+  const busy = probing || state?.processing || state?.installer?.active || initStatus?.installer?.active;
+  const portable = initStatus?.can_install_accelerators;
+  const hints = {
+    cpu: '默认用 CPU 处理。两种模型都在时，自动模式优先使用 Faster-Whisper INT8。',
+    auto: '优先选择能完成对齐和分离的设备。条件相同时优先 CUDA，其次 Intel XPU。',
+    cuda: 'CUDA 可用现有 Faster-Whisper 模型对齐，歌曲人声分离使用 PyTorch。',
+    xpu: 'Intel XPU 使用显卡。逐词对齐需要通用模型，缺少时只加速人声分离。'
+  };
+  let hint = hints[device];
+  if ($('optAlignmentModel').value === 'torch') {
+    hint = shared?.ok ? '优先使用同一份 medium.pt。CPU 上的处理时间和内存占用可能增加。'
+      : '未找到通用模型 medium.pt，当前仍会用已有模型。可在下方下载或导入。';
+  }
+  $('deviceHint').textContent = hint + (device === 'cpu' ? '' : ' 无法加速的步骤会尝试回退 CPU。');
+  $('probeDevices').disabled = !!busy;
+  $('refreshVocals').disabled = !!state?.processing;
+  for (const [key, button] of [['cuda', 'installCuda'], ['xpu', 'installXpu']]) {
+    const installed = initStatus?.accelerators?.[key];
+    $(key + 'Status').textContent = installed ? '已独立安装' : '未独立安装';
+    $(key + 'Status').className = installed ? 'badge ok' : 'badge';
+    $(button).disabled = !portable || !!busy;
+    $(button).textContent = installed ? '重新安装' : '安装运行库';
+  }
+  $('sharedStatus').textContent = shared?.status_text || '检测中';
+  $('sharedStatus').className = shared?.ok ? 'badge ok' : 'badge';
+  $('installShared').textContent = shared?.ok ? '重新下载' : '下载 1.42 GiB';
+  $('wizSharedRow').style.display = shared?.ok || initStatus?.components?.some(c => c.id === 'whisper_model' && c.ok) ? 'none' : '';
+  for (const id of ['installShared', 'importShared', 'wizShared']) $(id).disabled = !!busy || !shared;
+  $('gpuSetupHint').textContent = portable
+    ? '运行库来自 PyTorch 官方源，通用模型来自 OpenAI。完成后可重新检测设备。'
+    : '运行库一键安装支持 Windows x64。其他系统可使用已有的 PyTorch 环境。';
+}
+
+for (const id of ['optDevice', 'optAlignmentModel']) {
+  $(id).addEventListener('change', () => {
+    if ($('optDevice').value !== 'cpu' || $('optAlignmentModel').value === 'torch') {
+      $('acceleratorSetup').open = true;
+    }
+    renderAccelerators();
+  });
+}
+
+$('probeDevices').onclick = async () => {
+  probing = true;
+  renderAccelerators();
+  const output = $('probeResult');
+  output.textContent = '正在分别检测 CUDA 和 Intel XPU，首次加载可能需要几秒…';
+  try {
+    const result = await api('/api/devices/probe', {});
+    output.textContent = Object.entries(result).map(([key, info]) => {
+      const checks = [info.torch ? 'PyTorch 计算通过' : 'PyTorch 不可用'];
+      if (key === 'cuda') checks.push(info.ct2 ? 'Faster-Whisper 可用' : 'Faster-Whisper 不可用');
+      return [key.toUpperCase(), info.name, ...checks, ...info.errors].filter(Boolean).join(' · ');
+    }).join('\n');
+  } catch (err) { output.textContent = err.message; }
+  finally { probing = false; renderAccelerators(); }
+};
+
+for (const [id, target] of [['installCuda', 'torch_cuda'], ['installXpu', 'torch_xpu'],
+                           ['installShared', 'torch_whisper'], ['wizShared', 'torch_whisper']]) {
+  $(id).onclick = async () => {
+    const weights = target === 'torch_whisper';
+    const question = weights ? '从 OpenAI 下载通用模型 medium.pt（约 1.42 GiB）？'
+      : `从 PyTorch 官方源安装 ${target.slice(6).toUpperCase()} 独立运行库？可能下载数 GB，请确保磁盘空间充足。`;
+    if (!confirm(question)) return;
+    $('probeResult').textContent = '';
+    await triggerInstall(target, true, $(id === 'wizShared' ? 'wizMirrorSelect' : 'initMirrorSelect').value);
+  };
+}
+$('importShared').onclick = () => triggerImportModel('torch_whisper');
+
 function collectSettings() {
   return {
     copy_video: $('optCopyVideo').checked,
     mode: currentMode,
+    device: $('optDevice').value,
+    alignment_model: $('optAlignmentModel').value,
     address: $('optAddress').value,
     device_name: $('optDeviceName').value.trim() || 'Miraa助手',
   };
@@ -1550,6 +1785,17 @@ function renderState(next) {
           : '日语 · ' + filename(job.japanese) + (job.chinese ? ' / 中文 · ' + filename(job.chinese) : '');
         main.querySelector('.list-sub').textContent = tracks;
         main.title = tracks;
+        const perf = job.inference;
+        if (job.status === '完成' && perf?.alignment) {
+          const info = document.createElement('div');
+          info.className = 'list-sub';
+          const audio = perf.separation === 'skipped' ? '解码' :
+            perf.separation === 'cached' ? '复用人声缓存' : '分离 ' + perf.separation.toUpperCase();
+          const backend = perf.backend === 'torch' ? 'PyTorch' : 'Faster-Whisper';
+          info.textContent = `${audio} ${perf.audio_seconds}s · 对齐 ${perf.alignment.toUpperCase()} / ${backend} ${perf.alignment_seconds}s`;
+          info.title = [info.textContent, ...perf.fallbacks].join('\n');
+          main.append(info);
+        }
         const badge = document.createElement('span');
         badge.className = 'badge' + (job.status === '完成' ? ' ok' : (job.status === '失败' ? ' warn' : ''));
         badge.textContent = job.status;
@@ -1651,8 +1897,12 @@ function renderState(next) {
   if (!settingsDirty) {
     $('optCopyVideo').checked = !!next.settings.copy_video;
     setMode(next.settings.mode || 'song');
+    $('optDevice').value = next.settings.device || 'cpu';
+    $('optAlignmentModel').value = next.settings.alignment_model || 'auto';
     $('optDeviceName').value = next.settings.device_name || 'Miraa助手';
   }
+
+  renderAccelerators();
 
   // Manual list
   const lastManualKey = JSON.stringify([next.manual, selectedManualIdx]);
@@ -1703,32 +1953,44 @@ function renderState(next) {
   }
 }
 
+function setInstallerBar(id, inst) {
+  const bar = $(id);
+  const unknown = !!inst.active && inst.indeterminate === true;
+  bar.classList.toggle('indeterminate', unknown);
+  if (unknown) {
+    bar.style.removeProperty('width');
+    bar.parentElement.removeAttribute('aria-valuenow');
+    return '';
+  }
+  const percent = Number.isFinite(inst.progress) ? Math.min(100, Math.max(0, inst.progress)) : 0;
+  bar.style.width = percent + '%';
+  bar.parentElement.setAttribute('aria-valuenow', percent);
+  return Math.round(percent) + '%';
+}
+
 function renderInstallerProgress(inst) {
   const show = inst.active || inst.error || (inst.progress > 0 && inst.message && inst.message !== '空闲');
   $('installerProgressBox').style.display = show ? '' : 'none';
-  $('wizInstallProgress').style.display = show ? '' : 'none';
+  renderSetupState(inst);
+  const percent = setInstallerBar('installerBar', inst);
   if (!show) return;
-  const pctText = Number.isFinite(inst.progress) ? `总进度 ${Math.round(inst.progress)}%` : '';
   const sub = [
-    pctText,
+    percent && Number.isFinite(inst.progress) ? '总进度 ' + percent : '',
     inst.mirror_name ? `当前源：${inst.mirror_name}` : '',
     inst.speed_mb ? `速度：${inst.speed_mb} MB/s` : '',
     inst.error ? `错误：${inst.error}` : '',
   ].filter(Boolean).join(' · ');
   $('installerMsg').textContent = inst.message;
-  $('installerBar').style.width = `${inst.progress || 0}%`;
   $('installerSub').textContent = sub;
   $('cancelInstallBtn').disabled = !inst.active;
 
-  $('wizInstallMsg').textContent = inst.message;
-  $('wizInstallBar').style.width = `${inst.progress || 0}%`;
-  $('wizInstallSub').textContent = sub;
-  $('wizCancelInstallBtn').disabled = !inst.active;
 }
 
 function renderInitStatus(data) {
   if (!data) return;
   initStatus = data;
+  if (data.installer?.active) wasInstalling = true;
+  renderAccelerators();
   const comps = data.components || [];
   const missing = data.summary?.missing_required || [];
   const missingShare = data.summary?.missing_share || [];
@@ -1766,11 +2028,7 @@ function renderInitStatus(data) {
     : '字幕处理和手机投送所需的组件都已齐全';
   $('installShareMissingBtn').disabled = !missingShare.length || data.installer?.active;
   $('installAllMissingBtn').disabled = !missing.length || data.installer?.active;
-  $('wizInstallShareBtn').disabled = !missingShare.length || data.installer?.active;
-  $('wizInstallAllBtn').disabled = !missing.length || data.installer?.active;
-  const shouldExpand = initDetailsUserPref !== null
-    ? initDetailsUserPref
-    : missing.length > 0;
+  const shouldExpand = initDetailsUserPref ?? false;
   setInitDetailsExpanded(shouldExpand);
 
   // Render Advanced -> Dependency cards
@@ -1813,49 +2071,8 @@ function renderInitStatus(data) {
     box.append(el);
   });
 
-  // Render Wizard Step 1 summary & Step 2 FFmpeg & Step 3 install list
-  const wizSum = $('wizardDepSummary');
-  wizSum.innerHTML = '';
-  comps.forEach(c => {
-    const row = document.createElement('div');
-    row.className = 'dep-item';
-    row.innerHTML = `<div class="dep-head"><span class="dep-title"></span><span class="badge">${c.required_level}</span><span class="badge ${c.ok ? 'ok' : 'warn'}" style="margin-left:auto">${c.status_text}</span></div><div class="dep-meta"></div>`;
-    row.querySelector('.dep-title').textContent = c.name;
-    row.querySelector('.dep-meta').textContent = c.detail;
-    wizSum.append(row);
-  });
-
-  const ff = comps.find(c => c.id === 'ffmpeg');
-  if (ff) {
-    $('wizFfmpegStatus').textContent = `${ff.status_text}（${ff.source}）`;
-    $('wizFfmpegDetail').textContent = `${ff.detail} · 路径：${ff.path}`;
-  }
-
-  const wizList = $('wizInstallList');
-  wizList.innerHTML = '';
-  comps.filter(c => c.can_reinstall).forEach(c => {
-    const row = document.createElement('div');
-    row.className = 'dep-item';
-    row.innerHTML = `<div class="dep-head"><span class="dep-title"></span><span class="badge ${c.ok ? 'ok' : 'warn'}" style="margin-left:auto">${c.status_text}</span></div><div class="dep-meta"></div><div class="btn-row"></div>`;
-    row.querySelector('.dep-title').textContent = c.name;
-    row.querySelector('.dep-meta').textContent = `${c.affected_features} · ${c.detail}`;
-    const btn = document.createElement('button');
-    btn.className = 'btn sm ' + (c.ok ? '' : 'primary');
-    btn.textContent = c.ok ? '重新安装' : '下载安装';
-    btn.disabled = !!data.installer?.active;
-    btn.onclick = () => triggerInstall(c.id, c.ok, $('wizMirrorSelect').value);
-    row.querySelector('.btn-row').append(btn);
-    if (c.can_import_local) {
-      const imp = document.createElement('button');
-      imp.className = 'btn sm';
-      imp.textContent = '导入本地文件…';
-      imp.onclick = () => triggerImportModel(c.id);
-      row.querySelector('.btn-row').append(imp);
-    }
-    wizList.append(row);
-  });
-
-  if (data.installer) renderInstallerProgress(data.installer);
+  renderSetupComponents(data);
+  renderInstallerProgress(data.installer || {});
 }
 
 async function loadInitStatus(autoWizard = false, forceProbe = false) {
@@ -1864,42 +2081,169 @@ async function loadInitStatus(autoWizard = false, forceProbe = false) {
     renderInitStatus(data);
     if (autoWizard && !wizardCheckedOnBoot) {
       wizardCheckedOnBoot = true;
-      if (data.should_open_wizard) openWizard(1);
+      if (data.should_open_wizard) openWizard(false);
     }
-  } catch (e) { showToast('依赖检测失败：' + e.message, true); }
-}
-
-function setWizardStep(step) {
-  wizardStep = Math.max(1, Math.min(3, step));
-  [1, 2, 3].forEach(n => $('wizardStep' + n).style.display = n === wizardStep ? '' : 'none');
-  document.querySelectorAll('.wizard-step-pill').forEach(el => {
-    el.classList.toggle('active', Number(el.dataset.wstep) === wizardStep);
-  });
-  $('wizardPrevBtn').style.display = wizardStep > 1 ? '' : 'none';
-  $('wizardNextBtn').style.display = wizardStep < 3 ? '' : 'none';
-  $('wizardFinishBtn').style.display = wizardStep === 3 ? '' : 'none';
-}
-
-function openWizard(step = 1) {
-  setWizardStep(step);
-  $('initWizardModal').classList.add('show');
-  loadInitStatus(false);
-}
-
-async function closeWizard(markDone = true) {
-  $('initWizardModal').classList.remove('show');
-  if (markDone) {
-    try { renderInitStatus(await api('/api/init/complete', { mirror_profile: $('wizMirrorSelect').value || 'auto_cn' })); }
-    catch {}
+  } catch (e) {
+    if (initStatus?.installer?.active && !state?.installer?.active) {
+      initStatus.installer = state?.installer || {};
+      renderSetupState(initStatus.installer);
+    }
+    showToast('依赖检测失败：' + e.message, true);
   }
 }
 
+// Keep diagnostics available without making import errors the first-run UI.
+const setupComponents = {
+  python_transfer: ['投送基础库', '通过局域网连接手机', 'M3 9a14 14 0 0 1 18 0M6 12.5a9.5 9.5 0 0 1 12 0M9 16a5 5 0 0 1 6 0M12 19h.01'],
+  python_process: ['字幕处理运行库', '运行语音模型和对齐工具', 'M3 9v6m4-10v14m5-16v18m5-15v12m4-9v6'],
+  ffmpeg: ['FFmpeg', '读取视频并提取音频', 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M10 9l5 3-5 3z'],
+  whisper_model: ['日语对齐模型', '为每个词标记起止时间', 'M5 4h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3M6 11h3m3 0h6M6 15h7m3 0h2'],
+  demucs_model: ['人声分离模型', '在歌曲模式下分离人声与伴奏', 'M9 6a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3']
+};
+
+function renderSetupComponents(data) {
+  const missing = data.summary?.missing_required || [];
+  const pending = $('wizPending');
+  const list = $('wizInstallList');
+  const expanded = new Set([...list.querySelectorAll('details[open]')].map(el => el.dataset.component));
+  pending.replaceChildren();
+  list.replaceChildren();
+  for (const c of data.components || []) {
+    const required = missing.includes(c.id);
+    if (required) {
+      const [name, hint, path] = setupComponents[c.id] || [c.name, c.affected_features, 'M4 12h16'];
+      const row = document.createElement('div');
+      row.className = 'setup-pending';
+      row.innerHTML = '<span class="setup-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></span>' +
+        '<span><strong></strong><small></small></span><span class="setup-size"></span>';
+      row.querySelector('path').setAttribute('d', path);
+      row.querySelector('strong').textContent = name;
+      row.querySelector('small').textContent = hint;
+      if (c.size_mb && c.id !== 'ffmpeg') {
+        row.lastElementChild.textContent = '约 ' + (c.size_mb >= 1024
+          ? (c.size_mb / 1024).toFixed(2) + ' GB' : Math.round(c.size_mb) + ' MB');
+      }
+      pending.append(row);
+    }
+    const row = document.createElement('div');
+    row.className = 'setup-row';
+    row.innerHTML = '<details><summary><strong></strong><span class="setup-status"></span></summary>' +
+      '<div class="dep-meta"></div></details><div class="btn-row"></div>';
+    const detail = row.querySelector('details');
+    detail.dataset.component = c.id;
+    detail.open = expanded.has(c.id);
+    row.querySelector('strong').textContent = c.name;
+    const status = row.querySelector('.setup-status');
+    status.classList.toggle('missing', required);
+    status.classList.toggle('ready', !!c.ok);
+    status.textContent = c.ok ? '已就绪' : required ? '待安装' : '可选';
+    row.querySelector('.dep-meta').textContent =
+      [c.affected_features, c.detail, c.source, c.path].filter(Boolean).join('\n');
+    function action(label, run) {
+      const button = document.createElement('button');
+      button.className = 'btn sm';
+      button.textContent = label;
+      button.onclick = run;
+      row.lastElementChild.append(button);
+    }
+    if (c.can_reinstall) action(c.ok ? '重装' : '安装', () => triggerInstall(c.id, c.ok, $('wizMirrorSelect').value));
+    if (c.can_import_local) action('导入…', () => triggerImportModel(c.id));
+    list.append(row);
+  }
+}
+
+let setupStarting = false;
+function renderSetupState(inst = {}) {
+  const summary = initStatus?.summary;
+  const missing = summary?.missing_required || [];
+  const ready = !!summary?.all_core_ready;
+  const checking = !setupStarting && !inst.active && !!initStatus?.installer?.active;
+  const busy = setupStarting || !!inst.active || checking;
+  const failed = !busy && !!inst.error;
+  const cancelled = failed && inst.error.includes('取消');
+  const headline = $('wizHeadline');
+  let title = '正在检查运行环境…';
+  let intro = '';
+  if (busy) {
+    title = checking ? '正在确认安装结果…' : '正在安装组件';
+    intro = '安装期间请保持助手运行。';
+  } else if (failed) {
+    title = cancelled ? '安装已取消' : '安装未完成';
+    intro = cancelled ? '已安装的组件会保留，随时可以继续。' : '请查看错误详情，或在更多选项中更换下载源后重试。';
+  } else if (ready) {
+    title = '所有组件已就绪';
+    intro = '现在可以制作逐词字幕，也可以投送到手机。';
+  } else if (missing.length) {
+    title = '还需安装 ' + missing.length + ' 个组件';
+    intro = summary.ready_for_share ? '投送已就绪。补齐以下组件后即可制作逐词字幕。'
+      : '只下载缺失的组件。' + (missing.includes('python_process') ? '完整安装约占 3 GB 空间。' : '');
+  }
+  if (headline.textContent !== title) headline.textContent = title;
+  headline.classList.toggle('ready', ready && !busy && !failed);
+  $('wizIntro').textContent = intro;
+  $('wizPending').hidden = busy || !missing.length;
+  $('wizInstallProgress').hidden = checking || (!busy && !failed);
+  $('wizControls').disabled = busy;
+  $('wizInstallShareBtn').disabled = !summary?.missing_share?.length;
+  $('wizInstallAllBtn').hidden = ready || busy;
+  $('wizInstallAllBtn').disabled = busy || !missing.length;
+  $('wizardFinishBtn').hidden = !ready || busy;
+  $('wizardSkipFootBtn').hidden = ready && !busy;
+  $('wizardSkipFootBtn').textContent = busy ? '在后台继续' :
+    summary?.ready_for_share ? '完成并稍后补装' : '稍后设置';
+  const percent = setInstallerBar('wizInstallBar', inst);
+  $('wizPercent').hidden = !percent;
+  $('wizPercent').textContent = percent;
+  if (!busy && !failed) return;
+  $('wizInstallMsg').textContent = failed ? (cancelled ? '已停止' : '安装失败') :
+    inst.active ? inst.message : '正在准备安装…';
+  $('wizInstallSub').textContent = [inst.mirror_name, inst.speed_mb ? inst.speed_mb + ' MB/s' : ''].filter(Boolean).join(' · ');
+  $('wizCancelInstallBtn').hidden = !inst.active;
+  $('wizFailure').hidden = !failed;
+  $('wizFailureText').textContent = inst.error || '';
+}
+
+let setupOpener;
+function openWizard(refresh = true) {
+  setupOpener = document.activeElement;
+  $('wizOptions').open = false;
+  for (const el of $('wizInstallList').querySelectorAll('details[open]')) el.open = false;
+  $('initWizardModal').classList.add('show');
+  document.querySelector('.layout').inert = true;
+  $('wizBody').scrollTop = 0;
+  $('wizHeadline').focus();
+  if (refresh) loadInitStatus();
+}
+
+async function closeWizard() {
+  $('initWizardModal').classList.remove('show');
+  document.querySelector('.layout').inert = false;
+  setupOpener?.focus();
+  try {
+    renderInitStatus(await api('/api/init/complete', { mirror_profile: $('wizMirrorSelect').value || 'auto_cn' }));
+  } catch (e) { showToast(e.message, true); }
+}
+
 async function triggerInstall(target, force = false, mirror = 'auto_cn') {
+  if (setupStarting) return;
+  setupStarting = true;
+  const inWizard = $('initWizardModal').classList.contains('show');
+  if (inWizard) {
+    $('wizBody').scrollTop = 0;
+    $('wizFailure').open = false;
+    renderSetupState();
+  }
+  let installer;
   try {
     const res = await api('/api/init/install', { target, force, mirror_profile: mirror });
+    installer = res.installer;
     if (res.init_status) renderInitStatus(res.init_status);
-    showToast('已开始后台下载/安装…');
+    if (!inWizard) showToast('已开始后台下载/安装…');
   } catch (e) { showToast(e.message, true); }
+  finally {
+    setupStarting = false;
+    renderSetupState(installer || initStatus?.installer);
+  }
 }
 
 async function triggerImportModel(comp) {
@@ -1928,7 +2272,7 @@ document.querySelectorAll('.nav-btn').forEach(btn => btn.onclick = () => switchP
 document.querySelectorAll('.theme-btn').forEach(btn => btn.onclick = () => applyTheme(btn.dataset.themeVal));
 document.querySelectorAll('#layoutSeg .seg-opt').forEach(btn => btn.onclick = () => { if (!state?.processing) setLayout(btn.dataset.layout); });
 document.querySelectorAll('#modeSeg .seg-opt').forEach(btn => btn.onclick = () => { settingsDirty = true; setMode(btn.dataset.mode); });
-['optCopyVideo', 'optAddress', 'optDeviceName'].forEach(id => {
+['optCopyVideo', 'optAddress', 'optDeviceName', 'optDevice', 'optAlignmentModel'].forEach(id => {
   $(id).addEventListener('change', () => { settingsDirty = true; });
   $(id).addEventListener('input', () => { settingsDirty = true; });
 });
@@ -2183,9 +2527,11 @@ $('startProcessBtn').onclick = async () => {
   setQueueBusy(true);
   try {
     const next = await api('/api/processing/start', {
-      draft: $('inVideo').value.trim() ? draftJob() : null, settings: collectSettings()
+      draft: $('inVideo').value.trim() ? draftJob() : null, settings: collectSettings(),
+      refresh_vocals: currentMode === 'song' && $('refreshVocals').checked
     });
     clearDraft();
+    $('refreshVocals').checked = false;
     settingsDirty = false;
     renderState(next);
   } catch (e) {
@@ -2347,7 +2693,7 @@ $('toggleInitDetailsBtn').onclick = () => {
   setInitDetailsExpanded(expanded);
 };
 $('recheckDepsBtn').onclick = () => loadInitStatus(false, true).then(() => showToast('依赖状态已刷新'));
-$('openWizardBtn').onclick = () => openWizard(1);
+$('openWizardBtn').onclick = () => openWizard();
 $('installShareMissingBtn').onclick = () => triggerInstall('share_missing', false, $('initMirrorSelect').value);
 $('installAllMissingBtn').onclick = () => triggerInstall('all_missing', false, $('initMirrorSelect').value);
 $('wizInstallShareBtn').onclick = () => triggerInstall('share_missing', false, $('wizMirrorSelect').value);
@@ -2363,10 +2709,14 @@ $('pickFfmpegBtn').onclick = async () => {
 $('testFfmpegBtn').onclick = () => applyFfmpegPath($('customFfmpegInput').value);
 $('resetFfmpegBtn').onclick = () => applyFfmpegPath('');
 
-$('wizardPrevBtn').onclick = () => setWizardStep(wizardStep - 1);
-$('wizardNextBtn').onclick = () => setWizardStep(wizardStep + 1);
-$('wizardFinishBtn').onclick = () => closeWizard(true);
-$('wizardSkipFootBtn').onclick = () => closeWizard(true);
+$('wizardFinishBtn').onclick = closeWizard;
+$('wizardSkipFootBtn').onclick = closeWizard;
+$('wizRecheck').onclick = async () => {
+  $('wizRecheck').disabled = true;
+  $('wizRecheck').textContent = '检测中…';
+  try { await loadInitStatus(false, true); }
+  finally { $('wizRecheck').disabled = false; $('wizRecheck').textContent = '重新检测'; }
+};
 $('wizPickFfmpegDirBtn').onclick = async () => {
   try {
     const res = await api('/api/dialog/folder', {});
@@ -2375,14 +2725,10 @@ $('wizPickFfmpegDirBtn').onclick = async () => {
 };
 $('wizTestFfmpegBtn').onclick = () => applyFfmpegPath($('wizFfmpegInput').value);
 $('wizAutoFfmpegBtn').onclick = () => applyFfmpegPath('');
-$('wizDownloadFfmpegBtn').onclick = () => {
-  setWizardStep(3);
-  triggerInstall('ffmpeg', false, $('wizMirrorSelect').value);
-};
 $('depErrCloseBtn').onclick = () => $('depErrorModal').classList.remove('show');
 $('depErrFixBtn').onclick = () => {
   $('depErrorModal').classList.remove('show');
-  openWizard(3);
+  openWizard();
 };
 
 $('manualStopBtn').onclick = async () => {
@@ -2412,7 +2758,7 @@ setInterval(() => {
   api('/api/state').then(s => {
     renderState(s);
     const active = !!s.installer?.active;
-    if (wasInstalling && !active) loadInitStatus(false, true);
+    if (wasInstalling && !active) loadInitStatus(false);
     wasInstalling = active;
   }).catch(() => {
     if (updateStarted && Date.now() - updateStarted > 120000) {

@@ -18,7 +18,19 @@ def emit(event, **details):
 
 if __name__ == '__main__':
     try:
+        from engine import devices
+        if sys.argv[1] == '--probe':
+            backend = sys.argv[2]
+            overlay = devices.overlay_path(backend)
+            if overlay.is_dir():
+                # Don't let an otherwise working CT2 result select a broken
+                # torch installation for the entire batch.
+                from engine.setup_acceleration import verify_overlay
+                verify_overlay(overlay)
+            print(json.dumps(devices.inspect_runtime(backend), ensure_ascii=False), flush=True)
+            sys.exit(0)
         manifest = read_json(sys.argv[1])
+        devices.prepare_worker(manifest['settings'], emit)
         run_jobs(manifest['jobs'], manifest['settings'], manifest['output'], manifest['cancel_file'], emit)
     except Exception as error:
         emit('fatal', message=str(error))

@@ -85,6 +85,20 @@ class Samples(unittest.TestCase):
         self.assertFalse(errors)
         self.assertEqual([entry["ready"] for entry in items], [True])
 
+    def test_export_records_actual_device_and_elapsed_time(self):
+        info = {'alignment': 'xpu', 'separation': 'cached', 'backend': 'torch', 'fallbacks': []}
+        with patch.object(SampleEngine, 'device_report', info, create=True):
+            folder = self.export()
+        native = workflow.read_json(folder / '日语逐词.json')
+        self.assertEqual(native['output']['device'], 'xpu')
+        report = workflow.read_json(folder / '处理报告.json')['jobs'][0]['inference']
+        self.assertEqual(native['local_alignment']['inference'], report)
+        self.assertEqual(workflow.read_json(folder / 'material.json')['inference'], report)
+        for key, value in info.items():
+            self.assertEqual(report[key], value)
+        self.assertGreaterEqual(report['alignment_seconds'], 0)
+        self.assertGreaterEqual(report['audio_seconds'], 0)
+
     def test_escaped_text_survives_export(self):
         folder = self.export("&lt;東京&gt;に行く")
         native = workflow.read_json(folder / "日语逐词.json")
@@ -225,6 +239,29 @@ class QueueUI(unittest.TestCase):
                 self.page.locator("#startProcessBtn").click()
             self.assertTrue(response.value.ok, response.value.text())
         self.assertEqual([Path(job["video"]).name for job in captured], ["A.mp4"])
+
+    def test_gpu_preferences_and_probe_are_optional(self):
+        page = self.page
+        page.locator('[data-page=advanced]').click()
+        self.assertEqual(page.locator('#optDevice').input_value(), 'cpu')
+        with patch.object(webui.devices, 'probe', return_value={
+                'name': 'Arc Test', 'torch': True, 'ct2': False, 'errors': []}) as probe:
+            page.locator('#optDevice').select_option('xpu')
+            page.locator('#optAlignmentModel').select_option('torch')
+            self.assertTrue(page.locator('#acceleratorSetup').evaluate('e => e.open'))
+            probe.assert_not_called()
+            page.locator('#probeDevices').click()
+            page.wait_for_function("document.querySelector('#probeResult').innerText.includes('XPU · Arc Test')")
+            self.assertEqual([call.args[1] for call in probe.call_args_list], ['cuda', 'xpu'])
+        page.locator('#refreshVocals').check()
+        page.locator('#saveSettingsBtn').click()
+        page.wait_for_function("state.settings.device === 'xpu' && state.settings.alignment_model === 'torch'")
+        self.assertNotIn('refresh_vocals', runtime_config.load_settings())
+        page.reload()
+        page.wait_for_function("state !== null")
+        self.assertEqual(page.locator('#optDevice').input_value(), 'xpu')
+        self.assertEqual(page.locator('#optAlignmentModel').input_value(), 'torch')
+        self.assertFalse(page.locator('#refreshVocals').is_checked())
 
     def test_optional_updates_are_in_advanced_and_install_needs_consent(self):
         import app_update
