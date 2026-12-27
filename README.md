@@ -18,16 +18,24 @@
 
 适用于 **Windows 10 / 11 x64**。完整安装约占 **3 GB**，建议至少预留 **5 GB**，另为音视频副本和缓存留出空间。日语逐词对齐使用本地 **faster-whisper medium**，在 CPU 上运行。
 
-1. **安装**　在[发布页](https://github.com/MaYeah233/Miraa-Assistant/releases/latest)下载 `Miraa-Assistant-win-x64.zip`，完整解压后双击 `启动Miraa助手.bat`。便携包内置 Python 和 pip，可离线打开初始化页面。联网后点击「安装缺失项」，下载所需的工具、依赖和模型。
-2. **处理**　在「字幕处理」拖入音视频和对应字幕。歌曲可分离人声，对话直接使用原声。多组素材分别加入队列后，点击「开始处理」。结果保存在 `output/`。
-3. **投送**　电脑和手机连到同一局域网。在「投送」勾选已处理的素材，点击「投送勾选的素材」，再在手机 Miraa 打开「＋ → Miraa 投送」接收。
+1. **安装**　解压 [Windows 便携包](https://github.com/MaYeah233/Miraa-Assistant/releases/latest/download/Miraa-Assistant-win-x64.zip)，双击 `启动Miraa助手.bat`。包内已含 Python 和 pip，可离线打开初始化页面。联网后点击「安装缺失项」。
+2. **字幕处理**　拖入音视频和对应字幕，点击「开始处理」。多组素材可逐组加入批量队列。歌曲可分离人声，对话直接使用原声。结果保存在 `output/`。
+3. **投送**　电脑和手机连到同一局域网。在「投送」勾选素材，点击「投送勾选的素材」，再在手机 Miraa 打开「＋ → Miraa 投送」接收。
+
+<p align="center">
+  <a href="assets/ui-setup.png"><img src="assets/ui-setup.png" width="32%" alt="初始化设置列出缺失组件，右下角可安装缺失项" /></a>
+  <a href="assets/ui-process.png"><img src="assets/ui-process.png" width="32%" alt="字幕处理示例，分别选择音频、日语字幕和中文字幕" /></a>
+  <a href="assets/ui-transfer.png"><img src="assets/ui-transfer.png" width="32%" alt="投送示例，勾选处理好的素材后点击投送勾选的素材" /></a>
+</p>
 
 ### 试听与校对（可选）
 
-「试听」页与投送共用结果目录。点素材旁的「试听」进入播放器，也可以从已完成任务或投送列表直接打开。
+在「试听」页选择处理好的素材，也可以从已完成任务或投送列表点击「试听」。
+
+[![Miraa 助手试听与校对界面，日语字幕逐词高亮，下方显示中文译文，右侧可拖动波形标线](assets/ui-listen.png)](assets/ui-listen.png)
 
 - **跟读**　播放视频或音频时，逐词字幕随进度高亮。点击一句从该句播放，可切换倍速、单句循环。左上角「返回」回到素材列表。
-- **校对**　点右上角「校对」，选词或整句试听，拖动波形标线调整起止时间，也可修改日语词语和中文译文。点「保存校对」后，投送会使用新字幕。首次保存会备份原结果。
+- **校对**　点右上角「校对」，选词或整句试听。拖动波形标线调整起止时间，或修改日语词语和中文译文。点击「保存校对」后，投送会使用新字幕。首次保存会备份原结果。
 
 <a id="subtitles"></a>
 
