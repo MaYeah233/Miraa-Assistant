@@ -10,8 +10,9 @@ import unittest
 import wave
 
 import library
+from engine.media import audio_cache_name
 from review import Review
-from tests.test_review import make_package
+from tests.test_review import make_package, set_media
 import webui
 import workflow
 
@@ -81,6 +82,7 @@ class ReviewMediaTests(unittest.TestCase):
     def test_full_file_and_byte_ranges(self):
         original = bytes(range(256)) * 3000
         self.media.write_bytes(original)
+        set_media(self.folder, self.media)
         url = self.review()['media_url']
         for method in ('GET', 'HEAD'):
             status, headers, body = self.request(url, method)
@@ -122,13 +124,18 @@ class ReviewMediaTests(unittest.TestCase):
         self.assertEqual(self.request(url)[0], 403)
         self.controller.jobs = [{'id': 'job', 'output': str(self.folder), 'status': '完成'}]
         self.url = '/api/review?id=job'
+        status, _, body = self.request(self.url, headers=self.auth)
+        self.assertEqual(status, 400)
+        self.assertIn('重新处理', json.loads(body)['error'])
+        set_media(self.folder, self.media)
         url = self.review()['media_url']
         self.assertEqual(self.request(url)[2], b'replaced')
         self.controller.jobs.clear()
         self.assertEqual(self.request(url)[0], 403)
 
     def test_vocals_require_song_cache_and_never_fall_back_to_original(self):
-        cache = Path(self.settings['cache']) / self.info['video_sha256'] / 'vocals_16k.wav'
+        self.info['audio_stream'] = 0
+        cache = Path(self.settings['cache']) / self.info['video_sha256'] / audio_cache_name('song', 0)
         cache.parent.mkdir(parents=True)
         cache.write_bytes(b'vocals')
         self.assertNotIn('vocals_url', self.review())
@@ -161,11 +168,32 @@ class ReviewMediaTests(unittest.TestCase):
             process.kill.assert_called_once()
             process.stdout.read1.assert_called_once()
 
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
+    def test_legacy_video_ticket_uses_probed_duration_and_track(self):
+        video = self.folder / 'delayed.mkv'
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=6',
+                        '-itsoffset', '2', '-f', 'lavfi', '-i', 'sine=frequency=330:d=4',
+                        '-c:v', 'ffv1', '-c:a', 'pcm_s16le', str(video)], check=True, timeout=15)
+        set_media(self.folder, video, duration=4, mode='song')
+        native = self.folder / self.info['japanese']
+        doc = workflow.read_json(native)
+        doc['local_alignment']['mode'] = 'song'
+        workflow.write_json(native, doc)
+        cache = Path(self.settings['cache']) / doc['local_alignment']['audio_sha256']
+        cache.mkdir(parents=True)
+        (cache / audio_cache_name('song', 1)).write_bytes(b'vocals')
+        view = self.review()
+        self.assertEqual(view['duration'], 6)
+        self.assertEqual(self.request(view['vocals_url'])[2], b'vocals')
+        self.assertEqual(self.request(view['fallback_url'] + '&start=4.5')[0], 200)
+        self.assertEqual(self.request(view['fallback_url'] + '&start=6')[0], 400)
+
     @unittest.skipUnless(shutil.which('ffmpeg'), 'requires FFmpeg')
     def test_audio_fallback_seeks_and_clip_endpoint_still_works(self):
         with wave.open(str(self.media), 'wb') as dest:
             dest.setparams((1, 2, 16000, 0, 'NONE', ''))
             dest.writeframes(bytes(2 * 16000 * 3))
+        set_media(self.folder, self.media)
         data = self.review()
         status, headers, body = self.request(data['fallback_url'] + '&start=2', headers={'Range': 'bytes=0-'})
         self.assertEqual(status, 200, body[:200])
@@ -184,7 +212,7 @@ class ReviewMediaTests(unittest.TestCase):
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=1',
                         '-f', 'lavfi', '-i', 'anullsrc=d=1', '-c:v', 'ffv1', '-c:a', 'pcm_s16le', str(video)],
                        check=True, timeout=10)
-        workflow.write_json(self.manifest, dict(self.info, video=video.name))
+        set_media(self.folder, video)
         data = self.review()
         self.assertEqual(data['media_kind'], 'video')
         self.assertEqual(self.request(data['media_url'], 'HEAD')[1]['Content-Type'], 'video/x-matroska')

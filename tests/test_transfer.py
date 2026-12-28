@@ -1,0 +1,135 @@
+"""Regressions for media matching, legacy reports and optional cover images."""
+import hashlib
+from http.client import HTTPConnection
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from drop_protocol import DropServer, Material
+from engine.media import probe_media
+from library import scan_library
+from review import Review
+from tests.test_review import make_package, set_media
+from workflow import read_json, write_json
+
+
+class Transfers(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.folder = make_package(self.root, self.root / 'out', chinese=False)
+        self.manifest = self.folder / 'material.json'
+        self.native = self.folder / '日语逐词.json'
+        self.cache = self.root / 'cache'
+
+    def prepare(self, ffmpeg='ffmpeg', folder=None):
+        items, errors = scan_library(folder or self.folder)
+        self.assertFalse(errors)
+        return Material(items[0]['entry'], ffmpeg, self.cache)
+
+    def test_external_file_replacement_cannot_mix_new_media_with_old_subtitles(self):
+        info = read_json(self.manifest)
+        external = self.root / 'sample.wav'
+        write_json(self.manifest, dict(info, video=str(external)))
+        with patch('drop_protocol.probe_media', return_value={'format': {'duration': 6}}):
+            self.prepare()
+            Review(self.folder)
+            # Keep both file name and size unchanged.
+            external.write_bytes(b'x' * external.stat().st_size)
+            for open_item in (self.prepare, lambda: Review(self.folder),
+                              lambda: Review(self.folder, audio_only=True)):
+                with self.assertRaisesRegex(ValueError, '重新处理'):
+                    open_item()
+            # Both digest sources work independently. Old exports with neither still open.
+            native = read_json(self.native)
+            digest = native['local_alignment'].pop('audio_sha256')
+            write_json(self.native, native)
+            with self.assertRaisesRegex(ValueError, '重新处理'):
+                self.prepare()
+            info.pop('video_sha256')
+            write_json(self.manifest, dict(info, video=str(external)))
+            self.prepare()
+            Review(self.folder)
+            native['local_alignment']['audio_sha256'] = digest
+            write_json(self.native, native)
+            with self.assertRaisesRegex(ValueError, '重新处理'):
+                self.prepare()
+            with self.assertRaisesRegex(ValueError, '重新处理'):
+                Review(self.folder, audio_only=True)
+
+    def test_renamed_identical_media_uses_one_digest_across_preview_requests(self):
+        original = self.folder / 'sample.wav'
+        other = original.rename(self.folder / 'renamed.wav')
+        write_json(self.manifest, dict(read_json(self.manifest), video=other.name))
+        with patch('review.hashlib.file_digest', wraps=hashlib.file_digest) as digest:
+            Review(self.folder)
+            Review(self.folder, audio_only=True)
+            digest.assert_called_once()
+        with patch('drop_protocol.probe_media', return_value={'format': {'duration': 6}}):
+            self.assertEqual(self.prepare().video, other)
+
+    def test_shared_subtitles_in_one_report_have_independent_selection_ids(self):
+        root = self.root / 'legacy'
+        root.mkdir()
+        for name in ('a.wav', 'b.wav', 'jp.json', 'cn.srt'):
+            (root / name).touch()
+        jobs = [dict(media='a.wav', json='jp.json'), dict(media='b.wav', json='jp.json'),
+                dict(media='b.wav', json='jp.json', chinese_srt='cn.srt')]
+        write_json(root / '处理报告.json', {'jobs': [*jobs, jobs[0]]})
+        items, errors = scan_library(root)
+        self.assertFalse(errors)
+        self.assertEqual(len(items), 3)
+        for item in items:
+            checked = {item['id']}
+            self.assertEqual([row for row in items if row['id'] in checked], [item])
+        self.assertEqual(scan_library(root)[0], items)
+
+    def test_video_skips_attached_pic_and_allows_missing_thumbnail(self):
+        info = {'format': {'duration': 6}, 'streams': [
+            {'index': 0, 'codec_type': 'video', 'disposition': {'attached_pic': 1}},
+            {'index': 2, 'codec_type': 'video', 'width': 160, 'height': 90}]}
+        with patch('drop_protocol.probe_media', return_value=info), patch('subprocess.run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=b'')
+            item = self.prepare()
+            args = run.call_args.args[0]
+            self.assertEqual(args[args.index('-map') + 1], '0:2')
+            self.assertEqual(item.media_type, 'video')
+            self.assertAlmostEqual(item.metadata['ratio'], 16/9)
+            self.assertIsNone(item.metadata['thumbnailPath'])
+            run.side_effect = subprocess.TimeoutExpired('ffmpeg', 40)
+            self.assertIsNone(self.prepare().thumbnail)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
+    def test_mp3_album_art_and_video_can_share_one_transfer(self):
+        ffmpeg = shutil.which('ffmpeg')
+        audio = ['-f', 'lavfi', '-i', 'sine=frequency=440:d=6']
+        picture = ['-f', 'lavfi', '-i', 'color=c=cyan:s=160x90:r=1:d=1']
+        items = []
+        for name, options in [
+            ('plain.mp3', ['-c:a', 'libmp3lame']),
+            ('cover.mp3', [*picture, '-map', '0:a', '-map', '1:v', '-c:a', 'libmp3lame', '-c:v', 'mjpeg',
+                           '-disposition:v:0', 'attached_pic', '-id3v2_version', '3']),
+            ('video.mkv', ['-f', 'lavfi', '-i', 'color=s=160x90:d=6', '-c:v', 'ffv1', '-c:a', 'pcm_s16le']),
+        ]:
+            folder = shutil.copytree(self.folder, self.root / (name + '-out'))
+            path = folder / name
+            subprocess.run([ffmpeg, '-nostdin', '-v', 'error', *audio, *options, str(path)],
+                           check=True, timeout=15)
+            if name == 'cover.mp3':
+                self.assertTrue(any(s['disposition']['attached_pic'] for s in probe_media(ffmpeg, path)['streams']))
+            set_media(folder, path)
+            items.append(self.prepare(ffmpeg, folder))
+        self.assertEqual([item.media_type for item in items], ['audio', 'audio', 'video'])
+        self.assertIsNone(items[1].metadata['thumbnailPath'])
+        self.assertTrue(items[2].thumbnail.startswith(b'\xff\xd8'))
+        server = DropServer(items, '127.0.0.1').start(advertise=False)
+        self.addCleanup(server.stop)
+        conn = HTTPConnection('127.0.0.1', server.port, timeout=5)
+        self.addCleanup(conn.close)
+        for item in items:
+            conn.request('GET', '/download?materialId=' + item.id)
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), item.video.read_bytes())

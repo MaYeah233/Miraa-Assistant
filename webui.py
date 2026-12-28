@@ -937,6 +937,9 @@ class WebController:
         # Recheck completion and the manifest even for a previously issued ticket.
         review = Review(self.review_folder(item_id), audio_only=True)
         settings = self._get_settings_snapshot()
+        if source == 'fallback':
+            # Validate seeks against the same duration as view() for older manifests.
+            review.probe_duration(settings)
         current = review.vocals_file(settings) if source == 'vocals' else review.video
         if current != path:
             raise ValueError('素材已变化，请重新打开。')

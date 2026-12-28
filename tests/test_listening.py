@@ -1,5 +1,4 @@
 """Exercise the listening page with a real, silent WAV and the temporary WebUI."""
-import hashlib
 import os
 import shutil
 import subprocess
@@ -7,8 +6,7 @@ import unittest
 import wave
 
 from tests import test_miraa
-from tests.test_review import make_package
-import workflow
+from tests.test_review import make_package, set_media
 
 
 @unittest.skipUnless(os.getenv('MIRAA_BROWSER_TESTS') == '1', '设置 MIRAA_BROWSER_TESTS=1 启用界面检查')
@@ -16,17 +14,8 @@ class ListeningUI(unittest.TestCase):
     def setUp(self):
         test_miraa.QueueUI.setUp(self)
         output = self.controller.output
-        folder = self.folder = make_package(output.parent, output)
-        # Replace the fixture's placeholder with six seconds of playable PCM.
-        audio = folder / 'sample.wav'
-        with wave.open(str(audio), 'wb') as stream:
-            stream.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-            stream.writeframes(bytes(6 * 16000 * 2))
-        digest = hashlib.sha256(audio.read_bytes()).hexdigest()
-        for name, key in [('material.json', 'video_sha256'), ('日语逐词.json', 'audio_sha256')]:
-            data = workflow.read_json(folder / name)
-            data.get('local_alignment', data)[key] = digest
-            workflow.write_json(folder / name, data)
+        self.folder = make_package(output.parent, output)
+        self.write_wav(6 * 16000)
         self.controller.refresh_library()
         self.page.reload()
         self.page.locator('.nav-btn[data-page=listen]').click()
@@ -34,6 +23,13 @@ class ListeningUI(unittest.TestCase):
         self.item = self.library.locator('.rv-open')
         self.panel = self.page.locator('#page-listen #reviewPanel')
         self.item.wait_for()
+
+    def write_wav(self, frames):
+        audio = self.folder / 'sample.wav'
+        with wave.open(str(audio), 'wb') as stream:
+            stream.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+            stream.writeframes(bytes(frames * 2))
+        set_media(self.folder, audio, duration=frames / 16000, audio_stream=0)
 
     def open_player(self):
         self.item.click()
@@ -122,19 +118,45 @@ class ListeningUI(unittest.TestCase):
         self.page.locator('#rvClose').click()
         self.item.wait_for()
 
-    def open_video(self, name, video_codec, audio_codec):
+    def test_last_word_uses_rounded_millisecond_boundary_for_saving_and_navigation(self):
+        self.write_wav(78399)  # 4.8999375 s; last word ends at 4.900 s.
+        self.controller.settings['ffmpeg'] = shutil.which('ffmpeg') or 'ffmpeg'
+        self.item.click()
+        self.panel.locator('#rvEditToggle').click()
+        self.panel.locator('#rvList button').nth(1).click()
+        end = self.panel.locator('#rvEnd')
+        self.assertEqual(end.input_value(), '4.900')
+        self.panel.locator('#rvChinese').fill('正在下雨')
+        end.fill('4.901')
+        self.panel.locator('#rvSave').click()
+        self.assertIn('起止时间', self.panel.locator('#rvStatus').inner_text())
+        end.fill('4.900')
+        with self.page.expect_response('**/api/review/save') as response:
+            self.panel.locator('#rvSave').click()
+        self.assertTrue(response.value.ok, response.value.text())
+        self.panel.locator('#rvPrev').click()
+        self.assertEqual(self.panel.locator('#rvPosition').inner_text(), '第 1 / 2 句')
+        self.assertIn('正在下雨', (self.folder / '中文.srt').read_text(encoding='utf-8'))
+
+    def open_video(self, name, video_codec, audio_codec, dual=False):
         video = self.folder / name
+        tracks = ['-map', '0:v', '-map', '1:a', '-map', '1:a', '-disposition:a:0', '0',
+                  '-disposition:a:1', 'default'] if dual else []
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=160x90:d=6',
-                        '-f', 'lavfi', '-i', 'anullsrc=d=6', '-c:v', video_codec, '-c:a', audio_codec, str(video)],
+                        '-f', 'lavfi', '-i', 'anullsrc=d=6', *tracks, '-c:v', video_codec, '-c:a', audio_codec, str(video)],
                        check=True, timeout=12)
-        info = workflow.read_json(self.folder / 'material.json')
-        workflow.write_json(self.folder / 'material.json', dict(info, video=video.name))
+        set_media(self.folder, video, audio_stream=2 if dual else 1, audio_stream_count=2 if dual else 1)
         self.controller.settings['ffmpeg'] = shutil.which('ffmpeg')
         self.item.click()
         player = self.panel.locator('video')
         player.wait_for()
         self.page.wait_for_function('document.querySelector("#rvMedia video").videoWidth === 160')
         return player
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), '需要 FFmpeg')
+    def test_two_playable_tracks_still_use_the_aligned_audio_stream(self):
+        player = self.open_video('dual.webm', 'libvpx', 'libopus', dual=True)
+        self.assertIn('&start=0', player.get_attribute('src'))
 
     @unittest.skipUnless(shutil.which('ffmpeg'), '需要 FFmpeg')
     def test_video_with_unsupported_audio_recovers_both_tracks(self):

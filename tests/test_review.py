@@ -1,4 +1,5 @@
 from copy import deepcopy
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +10,18 @@ from review import Review
 import subtitle_sync
 from tests.test_miraa import SampleEngine
 import workflow
+
+
+def set_media(folder, media, **fields):
+    """Replace the sample media and its two recorded digests as a fresh export would."""
+    digest = hashlib.sha256(media.read_bytes()).hexdigest()
+    manifest = workflow.read_json(folder / 'material.json')
+    manifest.update(video=media.name, video_sha256=digest, **fields)
+    workflow.write_json(folder / 'material.json', manifest)
+    path = folder / manifest['japanese']
+    native = workflow.read_json(path)
+    native['local_alignment']['audio_sha256'] = digest
+    workflow.write_json(path, native)
 
 
 def make_package(root, output, chinese=True):
