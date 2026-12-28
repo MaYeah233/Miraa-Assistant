@@ -1,8 +1,10 @@
 """Core/dependency architecture checks, local discovery, mirror downloads, and diagnostics."""
+from contextlib import nullcontext
 from functools import lru_cache, partial
 from pathlib import Path
 from stat import S_ISREG
 from urllib.parse import urlsplit
+import errno
 import hashlib
 import json
 import os
@@ -16,6 +18,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 
 from engine import VERSION
 from file_batch import publish_files
@@ -27,6 +30,10 @@ WHISPER_FILES = (
     ('vocabulary.txt', 100_000),
     ('model.bin', 1_400_000_000),
 )
+WHISPER_DOWNLOAD_BYTES = {
+    'config.json': 2257, 'tokenizer.json': 2_203_239, 'vocabulary.txt': 459_861, 'model.bin': 1_527_906_378,
+}
+WHISPER_RECEIPT = '.miraa-weights.json'
 # Pin downloads only. Local conversions can differ and UI polls must not rehash 1.5 GB.
 WHISPER_HF_ROOT = 'https://huggingface.co/Systran/faster-whisper-medium/resolve/'
 WHISPER_OFFICIAL = WHISPER_HF_ROOT + '08e178d48790749d25932bbc082711ddcfdfbc4f/'
@@ -36,6 +43,7 @@ WHISPER_DOWNLOAD_SHA256 = {
     'model.bin': '9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae',
     'vocabulary.txt': '34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913',
 }
+FFMPEG_MIN_BYTES = 10_000_000
 DEMUCS_FILENAME = '955717e8-8726e21a.th'
 DEMUCS_MIN_BYTES = 80_000_000
 DEMUCS_SHA_PREFIX = '8726e21a'
@@ -69,6 +77,8 @@ _PROBE_LOCK = threading.Lock()
 _PROBE_CACHE = {}
 _DEMUCS_LOCK = threading.Lock()
 _VERIFIED_DEMUCS = None
+_WHISPER_LOCK = threading.Lock()
+_WHISPER_CHECK = None
 
 MIRROR_PROFILES = {
     'auto_cn': {
@@ -493,7 +503,103 @@ def _installed_json_ok(path, identity):
     return _model_identity(path.stat()) == identity
 
 
-def _whisper_file_size(path, min_size):
+def _verify_whisper_binary(path):
+    """Walk CTranslate2 v6 records without importing the inference stack or loading tensors."""
+    with path.open('rb') as stream:
+        def read(length):
+            value = stream.read(length)
+            if len(value) != length:
+                raise ValueError('model.bin 文件不完整。')
+            return value
+
+        def number(length=4):
+            return int.from_bytes(read(length), 'little')
+
+        def name():
+            value = read(number(2))
+            if not value.endswith(b'\0'):
+                raise ValueError('model.bin 包含无效的变量名。')
+            return value[:-1]
+
+        # See CTranslate2's ModelSpec._serialize. Skip each tensor by its byte
+        # count but require the complete variable and alias tables at EOF.
+        if number() != 6 or name() != b'WhisperSpec' or not 1 <= number() <= 3:
+            raise ValueError('model.bin 不是支持的 CTranslate2 Whisper 模型。')
+        # CTranslate2 v6 dtype IDs: float32, int8, int16, int32, float16, bfloat16.
+        item_sizes = (4, 1, 2, 4, 2, 2)
+        missing = {b'encoder', b'decoder'}
+        for _ in range(number()):
+            missing.discard(name().split(b'/', 1)[0])
+            elements = 1
+            for _axis in range(number(1)):
+                elements *= number()
+            dtype, size = number(1), number()
+            if dtype >= len(item_sizes) or elements * item_sizes[dtype] != size:
+                raise ValueError('model.bin 张量类型或数据长度无效。')
+            stream.seek(size, os.SEEK_CUR)
+        for _ in range(number()):
+            name()
+            name()
+        if stream.read(1) or missing:
+            raise ValueError('model.bin 的编码器或解码器数据不完整。')
+
+
+def _whisper_weights_ok(path, identity, force_probe):
+    """Imported conversions have their own digest. Older installations have no receipt."""
+    global _WHISPER_CHECK
+    with _WHISPER_LOCK:
+        receipt_path = path.with_name(WHISPER_RECEIPT)
+        try:
+            record = json.loads(receipt_path.read_text(encoding='utf-8'))
+            if not isinstance(record, dict):
+                return False
+        except FileNotFoundError:
+            record = None
+        key = (path, identity, record)
+        if not force_probe and _WHISPER_CHECK and _WHISPER_CHECK[0] == key:
+            return _WHISPER_CHECK[1]
+        if record is None:
+            try:
+                _verify_whisper_binary(path)
+                ok = True
+            except ValueError:
+                ok = False
+        elif record.get('source') in ('official', 'local'):
+            expected = record.get('sha256')
+            if not isinstance(expected, str) or not re.fullmatch('[0-9a-f]{64}', expected):
+                return False
+            if record['source'] == 'official' and expected != WHISPER_DOWNLOAD_SHA256['model.bin']:
+                return False
+            unchanged = record.get('identity') == list(identity)
+            ok = (unchanged and not force_probe) or _sha256(path) == expected
+        else:
+            ok = False
+        ok = ok and _model_identity(path.stat()) == identity
+        _WHISPER_CHECK = (key, ok)
+        return ok
+
+
+def _publish_whisper(files, *, local=False):
+    """Commit the receipt last, so a write failure rolls the whole set back."""
+    model = next((src for src in files if src.name == 'model.bin'), None)
+    if model is None:
+        return publish_files(files)
+    # Local imports checked the staged binary structure. Official downloads
+    # already passed the pinned SHA-256 check inside the mirror loop.
+    digest = _sha256(model) if local else WHISPER_DOWNLOAD_SHA256['model.bin']
+    dest = files[model]
+
+    def record():
+        receipt = {'source': 'local' if local else 'official', 'sha256': digest,
+                   'identity': _model_identity(dest.stat())}
+        tmp = model.with_name(WHISPER_RECEIPT + '.tmp')
+        tmp.write_text(json.dumps(receipt), encoding='utf-8')
+        tmp.replace(dest.with_name(WHISPER_RECEIPT))
+
+    publish_files(files, verify=record)
+
+
+def _whisper_file_size(path, min_size, force_probe=False):
     """Return usable bytes, or zero for a missing, unreadable or broken file."""
     try:
         stat = path.stat()
@@ -501,12 +607,14 @@ def _whisper_file_size(path, min_size):
             return 0
         if path.suffix == '.json' and not _installed_json_ok(path.absolute(), _model_identity(stat)):
             return 0
+        if path.name == 'model.bin' and not _whisper_weights_ok(path.absolute(), _model_identity(stat), force_probe):
+            return 0
         return stat.st_size
-    except OSError:
+    except (OSError, ValueError):
         return 0
 
 
-def _check_whisper_model(settings):
+def _check_whisper_model(settings, force_probe=False):
     models_root = Path(settings.get('models') or (BASE / 'models'))
     target_dir = models_root / 'faster_whisper' / 'medium'
     missing = []
@@ -514,7 +622,7 @@ def _check_whisper_model(settings):
     total_bytes = 0
     for filename, min_size in WHISPER_FILES:
         fp = target_dir / filename
-        size = _whisper_file_size(fp, min_size)
+        size = _whisper_file_size(fp, min_size, force_probe)
         if size:
             total_bytes += size
         elif fp.is_file():
@@ -533,6 +641,7 @@ def _check_whisper_model(settings):
         status_text = '未安装'
         detail = '缺少模型文件：' + '、'.join(missing)
 
+    display_bytes = total_bytes if ok else sum(WHISPER_DOWNLOAD_BYTES[name] for name in missing + corrupt)
     return {
         'id': 'whisper_model',
         'name': 'Faster-Whisper 日语对齐模型',
@@ -542,8 +651,8 @@ def _check_whisper_model(settings):
         'status_text': status_text,
         'detail': detail,
         'path': str(target_dir),
-        'source': '本地 models 目录' if ok else '待下载或导入（约 1.43 GB）',
-        'size_mb': round(total_bytes / (1024 * 1024), 1) if total_bytes else 1460.0,
+        'source': '本地 models 目录' if ok else '待下载或导入',
+        'size_mb': round(display_bytes / (1024 * 1024), 4),
         'can_reinstall': True,
         'can_import_local': True,
     }
@@ -609,7 +718,7 @@ def _check_demucs_model(settings, force_probe=False):
 def check_all_dependencies(settings, force_probe=False):
     py_tr, py_pr = _check_python_components(settings, force_probe=force_probe)
     ff = _check_ffmpeg(settings)
-    wh = _check_whisper_model(settings)
+    wh = _check_whisper_model(settings, force_probe=force_probe)
     dm = _check_demucs_model(settings, force_probe=force_probe)
     components = [py_tr, py_pr, ff, wh, dm]
 
@@ -751,7 +860,7 @@ def import_local_model(component, source_path, settings):
                 shutil.copy2(src / filename, stage / filename)
                 if not _whisper_file_size(stage / filename, min_size):
                     raise ValueError(f'导入的模型文件损坏：{filename}')
-            publish_files({stage / name: dest / name for name, _ in WHISPER_FILES})
+            _publish_whisper({stage / name: dest / name for name, _ in WHISPER_FILES}, local=True)
         return {'ok': True, 'path': str(dest)}
 
     if component == 'demucs_model':
@@ -770,9 +879,45 @@ def import_local_model(component, source_path, settings):
     raise ValueError('该组件不支持本地导入。')
 
 
-def _install_ffmpeg_pair(stage_dir, bin_dir):
+class _LocalInstallError(RuntimeError):
+    """Changing mirrors cannot fix a local storage failure."""
+
+
+def _extract_ffmpeg(archive, cancel_event, *, stage):
+    """Read every member to EOF for its CRC, writing only the two tools."""
+    required = {'ffmpeg.exe', 'ffprobe.exe'}
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            extracted = set()
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                name = Path(member.filename).name.lower()
+                if name in required:
+                    if not member.file_size or name in extracted:
+                        raise ValueError(f'FFmpeg 压缩包内 {name} 为空或重复。')
+                    extracted.add(name)
+                with zf.open(member) as src, ((stage / name).open('wb') if name in required else nullcontext()) as dst:
+                    while chunk := src.read(1024 * 1024):
+                        if cancel_event.is_set():
+                            raise RuntimeError('用户已取消安装。')
+                        if dst:
+                            dst.write(chunk)
+            if extracted != required:
+                raise ValueError('压缩包内未找到 ffmpeg.exe 或 ffprobe.exe。')
+        if cancel_event.is_set():
+            raise RuntimeError('用户已取消安装。')
+        test_ffmpeg_pair(stage)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as error:
+        raise ValueError('FFmpeg 压缩包损坏或不受支持。') from error
+    except OSError as error:
+        raise _LocalInstallError(f'读写 FFmpeg 临时文件失败：{error}') from error
+
+
+def _install_ffmpeg_pair(stage_dir, bin_dir, *, verified=False):
     """Validate staged FFmpeg binaries and atomically swap them into bin_dir with rollback on failure."""
-    test_ffmpeg_pair(stage_dir)
+    if not verified:
+        test_ffmpeg_pair(stage_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
     # The source may be in a system temp directory on a different volume.
     with tempfile.TemporaryDirectory(dir=bin_dir) as tmp:
@@ -1143,8 +1288,17 @@ class DependencyInstaller:
             key = hashlib.sha256(url.encode('utf-8')).hexdigest()
             part_path = legacy_part if url == legacy_url else dest_path.with_name(f'{dest_path.name}.{key}.part')
             mirrors.append((mirror_label, url, part_path))
-        mirrors.sort(key=lambda entry: not entry[2].is_file())
+        mirrors.sort(key=lambda entry: entry[2].stat().st_size if entry[2].is_file() else 0, reverse=True)
         last_err = None
+
+        def validate(path):
+            self._stage(f'正在校验 {label}…')
+            if expected_sha256:
+                digest = _sha256(path, self.cancel_event)
+                if digest != expected_sha256.lower():
+                    raise ValueError(f'下载文件 SHA256 校验失败（{digest[:12]}）')
+            if verify:
+                verify(path, self.cancel_event)
 
         for mirror_label, url, part_path in mirrors:
             if self.cancel_event.is_set():
@@ -1153,10 +1307,12 @@ class DependencyInstaller:
                 self.mirror_name = mirror_label
                 self.message = f'正在从【{mirror_label}】下载 {label}…'
             self._log(f'正在从{mirror_label}下载 {label or dest_path.name}。')
+            total = 0
+            wrote = False
             try:
                 known_total = None
                 restarted = False
-                digest_verified = False
+                verified = False
                 while True:
                     if self.cancel_event.is_set():
                         raise RuntimeError('用户已取消下载。')
@@ -1171,10 +1327,14 @@ class DependencyInstaller:
                         if existing and error.code == 416 and not restarted:
                             error.close()
                             # Cancellation during hashing can leave a complete file.
-                            if expected_sha256 and existing >= min_bytes:
-                                self._stage(f'正在校验 {label}…')
-                                digest_verified = _sha256(part_path, self.cancel_event) == expected_sha256.lower()
-                                if digest_verified:
+                            if (expected_sha256 or verify) and existing >= min_bytes:
+                                try:
+                                    validate(part_path)
+                                except ValueError:
+                                    if self.cancel_event.is_set():
+                                        raise RuntimeError('用户已取消校验。')
+                                else:
+                                    verified = True
                                     total = existing
                                     break
                             part_path.unlink(missing_ok=True)
@@ -1214,6 +1374,9 @@ class DependencyInstaller:
                             expected_resp_bytes = declared_len
                             total = declared_len or 0
 
+                        # A full response also reclaims the current part when opened in 'wb'.
+                        if max(total, min_bytes) - existing > shutil.disk_usage(dest_path.parent).free:
+                            raise _LocalInstallError(f'磁盘剩余空间不足，已保留下载进度。请清理 {dest_path.parent} 所在磁盘后重试。')
                         started = time.monotonic()
                         received_this_resp = 0
                         with part_path.open(mode) as stream:
@@ -1224,6 +1387,7 @@ class DependencyInstaller:
                                 if not chunk:
                                     break
                                 stream.write(chunk)
+                                wrote = True
                                 downloaded += len(chunk)
                                 received_this_resp += len(chunk)
                                 elapsed = max(0.05, time.monotonic() - started)
@@ -1257,15 +1421,9 @@ class DependencyInstaller:
                     # below the minimum is a bad response, even without Content-Length.
                     part_path.unlink(missing_ok=True)
                     raise ValueError(f'下载文件过小（{actual_size} 字节），换用下一个源重试')
-                if expected_sha256 or verify:
-                    self._stage(f'正在校验 {label}…')
+                if not verified and (expected_sha256 or verify):
                     try:
-                        if expected_sha256 and not digest_verified:
-                            actual_sha = _sha256(part_path, self.cancel_event)
-                            if actual_sha != expected_sha256.lower():
-                                raise ValueError(f'下载文件 SHA256 校验失败（{actual_sha[:12]}）')
-                        if verify:
-                            verify(part_path, self.cancel_event)
+                        validate(part_path)
                     except ValueError:
                         part_path.unlink(missing_ok=True)
                         raise
@@ -1273,10 +1431,15 @@ class DependencyInstaller:
                 if self.cancel_event.is_set():
                     raise RuntimeError('用户已取消下载。')
                 part_path.replace(dest_path)
-                self._clear_download_parts(dest_path)
+                self._trim_download_parts(dest_path, 0)
                 self._stage(f'{label or dest_path.name} 下载完成。')
                 return dest_path
             except Exception as err:
+                if wrote:
+                    self._trim_download_parts(dest_path, max(total, min_bytes, 1), {path for _, _, path in mirrors})
+                if isinstance(err, (_LocalInstallError, PermissionError, FileNotFoundError)) or (isinstance(err, OSError) and
+                        err.errno in (errno.EIO, errno.ENOSPC, errno.EROFS, errno.EACCES, errno.EPERM)):
+                    raise
                 last_err = err
                 self._log(f'{mirror_label} 下载失败：{err}')
                 if self.cancel_event.is_set():
@@ -1284,13 +1447,20 @@ class DependencyInstaller:
                 continue
         raise RuntimeError(f'{label} 所有下载源均失败：{last_err}')
 
-    def _clear_download_parts(self, dest_path):
-        # A different profile may have left large partials from other mirrors.
-        pattern = re.compile(re.escape(dest_path.name) + r'\.(?:part(?:\.meta)?|[a-f0-9]{64}\.part)')
+    def _trim_download_parts(self, dest_path, budget, active=()):
+        """Prefer the longest usable resume, then spare fragments from other profiles."""
+        pattern = re.compile(re.escape(dest_path.name) + r'(?:\.[a-f0-9]{64})?\.part')
         try:
-            for path in dest_path.parent.iterdir():
-                if pattern.fullmatch(path.name):
+            parts = [(path in active, path.stat().st_size, path) for path in dest_path.parent.iterdir()
+                     if pattern.fullmatch(path.name) and path.is_file()]
+            kept = 0
+            for _, size, path in sorted(parts, reverse=True):
+                if budget and size and (not kept or kept + size <= budget):
+                    kept += size
+                else:
                     path.unlink(missing_ok=True)
+            if not dest_path.with_name(dest_path.name + '.part').is_file():
+                dest_path.with_name(dest_path.name + '.part.meta').unlink(missing_ok=True)
         except OSError as error:
             self._log(f'清理下载临时文件失败：{error}')
 
@@ -1317,7 +1487,7 @@ class DependencyInstaller:
                 base += weight
             if self.cancel_event.is_set():
                 raise RuntimeError('用户已取消下载。')
-            publish_files(replacements)
+            _publish_whisper(replacements)
             return
 
         if comp == 'demucs_model':
@@ -1338,30 +1508,14 @@ class DependencyInstaller:
             tmp_dir = Path(tempfile.mkdtemp(prefix='miraa_ffmpeg_'))
             try:
                 archive = tmp_dir / 'ffmpeg.zip'
-                self._download_with_mirrors(profile['ffmpeg'], archive, min_bytes=10_000_000,
-                                            label='FFmpeg Windows 构建包', step_idx=step_idx, total_steps=total_steps, weight=0.85)
-                if self.cancel_event.is_set():
-                    raise RuntimeError('用户已取消下载。')
-                self._stage('正在解压并校验 ffmpeg.exe 与 ffprobe.exe…')
                 stage_dir = tmp_dir / 'stage'
-                stage_dir.mkdir(parents=True, exist_ok=True)
-                extracted = {}
-                with zipfile.ZipFile(archive, 'r') as zf:
-                    bad_entry = zf.testzip()
-                    if bad_entry is not None:
-                        raise RuntimeError(f'FFmpeg 压缩包校验损坏（{bad_entry}），请重新下载。')
-                    for member in zf.infolist():
-                        name = Path(member.filename).name.lower()
-                        if name in ('ffmpeg.exe', 'ffprobe.exe') and not member.is_dir():
-                            out_path = stage_dir / name
-                            with zf.open(member) as src, out_path.open('wb') as dst:
-                                shutil.copyfileobj(src, dst)
-                            extracted[name] = out_path
-                if 'ffmpeg.exe' not in extracted or 'ffprobe.exe' not in extracted:
-                    raise RuntimeError('压缩包内未找到 ffmpeg.exe 或 ffprobe.exe。')
+                stage_dir.mkdir()
+                self._download_with_mirrors(profile['ffmpeg'], archive, min_bytes=FFMPEG_MIN_BYTES,
+                                            label='FFmpeg Windows 构建包', step_idx=step_idx, total_steps=total_steps,
+                                            weight=0.85, verify=partial(_extract_ffmpeg, stage=stage_dir))
                 if self.cancel_event.is_set():
                     raise RuntimeError('用户已取消下载。')
-                info = _install_ffmpeg_pair(stage_dir, BASE / 'bin')
+                info = _install_ffmpeg_pair(stage_dir, BASE / 'bin', verified=True)
                 updates = {'custom_ffmpeg': '', 'ffmpeg': info['ffmpeg']}
                 if self.settings_updater:
                     self.settings_updater(updates)
