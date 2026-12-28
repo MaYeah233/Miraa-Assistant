@@ -216,6 +216,61 @@ class QueueUI(unittest.TestCase):
         actual = tuple(Path(job.get(key, "")).name for key in ("video", "japanese", "chinese"))
         self.assertEqual(actual, ("B.mp4", "B.ja.srt", ""))
 
+    def manual_drop(self, label, *extensions, target='manualDropBanner'):
+        self.page.evaluate("""({label, files, target}) => {
+            const dt = new DataTransfer();
+            for (const [ext, content] of Object.entries(files)) {
+                dt.items.add(new File([content], label + '.' + ext));
+            }
+            document.getElementById(target).dispatchEvent(new DragEvent('drop',
+                {bubbles:true, cancelable:true, dataTransfer:dt}));
+        }""", {'label': label, 'target': target, 'files': {
+            ext: self.manual_files[ext] for ext in extensions}})
+        self.page.wait_for_function("!document.getElementById('manAddBtn').disabled")
+
+    def open_manual(self):
+        from tests.test_review import make_package
+        folder = make_package(self.controller.output.parent, self.controller.output)
+        self.manual_files = {'wav': 'placeholder', 'json': (folder / '日语逐词.json').read_text(encoding='utf-8'),
+                             'srt': (folder / '中文.srt').read_text(encoding='utf-8')}
+        self.page.locator('[data-page=advanced]').click()
+        self.manual_drop('A', 'wav', 'json', 'srt')
+        self.page.locator('#manTitle').fill('A 的自定义名称')
+
+    def test_manual_group_without_translation_never_reuses_previous_entry(self):
+        self.open_manual()
+        page = self.page
+        page.locator('#manAddBtn').click()
+        page.wait_for_function('state.manual.length === 1')
+        self.assertFalse(any(page.evaluate('manualPayload()')[k] for k in ('title', 'video', 'japanese', 'chinese')))
+        # Re-select A, then replace the entire draft by dropping B over a field.
+        page.locator('#manualList .list-item').click()
+        self.assertTrue(page.locator('#manChinese').input_value().endswith('A.srt'))
+        self.manual_drop('B', 'wav', 'json', target='manVideo')
+        page.locator('#manAddBtn').click()
+        page.wait_for_function('state.manual.length === 2')
+        first, second = self.controller.manual
+        self.assertEqual(first['title'], 'A 的自定义名称')
+        self.assertEqual((second['title'], second['chinese']), ('B.wav', ''))
+        with patch('drop_protocol.probe_media', return_value={'format': {'duration': 6}}):
+            item = drop_protocol.Material(second, 'ffmpeg', self.controller.output / 'cache')
+        self.assertIsNone(item.cn_text)
+        self.assertFalse(item.metadata['setting']['showBothSubtitles'])
+
+    def test_manual_failed_group_preserves_draft_and_single_drop_updates_only_one_field(self):
+        self.open_manual()
+        page = self.page
+        before = page.evaluate('manualPayload()')
+        page.route("**/api/upload-stream?name=B.json",
+                   lambda route: route.fulfill(status=400, json={"error": "模拟中断"}))
+        self.manual_drop('B', 'wav', 'json')
+        self.assertEqual(page.locator('#toast').text_content(), '模拟中断')
+        self.assertEqual(page.evaluate('manualPayload()'), before)
+        self.manual_drop('new', 'srt', target='manChinese')
+        after = page.evaluate('manualPayload()')
+        self.assertTrue(after['chinese'].endswith('new.srt'))
+        self.assertEqual(after, dict(before, chinese=after['chinese']))
+
     def test_removed_task_stays_removed(self):
         self.add_group("A")
         self.page.locator("#clearInputBtn").click()

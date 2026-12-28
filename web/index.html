@@ -2285,13 +2285,22 @@ function uploadFileStream(file, onProgress) {
   });
 }
 
-async function storeDroppedFile(file, inputEl) {
+async function uploadDroppedFile(file) {
   showToast(`正在载入：${file.name}…`);
   const res = await uploadFileStream(file, pct => {
     if (file.size > 4 * 1024 * 1024) showToast(`正在载入 ${file.name}（${pct}%）`);
   });
-  inputEl.value = res.path;
   return res.path;
+}
+
+function setManualBusy(busy) {
+  $('manualList').inert = busy;
+  document.querySelectorAll('#manualInputCard input, #manualInputCard [data-pick], #manAddBtn, #manUpdateBtn, #manRemoveBtn, #manImportBtn')
+    .forEach(el => el.disabled = busy);
+}
+
+function clearManualDraft() {
+  for (const id of ['manVideo', 'manJapanese', 'manChinese', 'manTitle']) $(id).value = '';
 }
 
 // Per-row precise drag & drop
@@ -2324,14 +2333,17 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
     }
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
+    if (!isJob && $('manAddBtn').disabled) return;
     if (isJob) setQueueBusy(true);
+    else setManualBusy(true);
     try {
-      await storeDroppedFile(file, $(targetId));
+      $(targetId).value = await uploadDroppedFile(file);
       showToast(`已载入：${file.name}`);
     } catch (err) {
       showToast(err.message, true);
     } finally {
       if (isJob) setQueueBusy(false);
+      else setManualBusy(false);
     }
   });
 });
@@ -2378,9 +2390,7 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
     try {
       const pending = {};
       for (const [id, file] of Object.entries(targets)) {
-        showToast(`正在载入：${file.name}…`);
-        const result = await uploadFileStream(file, pct => showToast(`正在载入 ${file.name}（${pct}%）`));
-        pending[id] = result.path;
+        pending[id] = await uploadDroppedFile(file);
         loaded.push(file.name);
       }
       if (group) clearDraft();
@@ -2423,11 +2433,19 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
     if (media.length > 1 || jsons.length > 1 || srts.length > 1) {
       return showToast('手动投送每次只能拖入 1 组素材（至多 1 个音视频、1 个 JSON、1 个中文 SRT）', true);
     }
+    if ($('manAddBtn').disabled) return showToast('请等当前操作完成。', true);
     const loaded = [];
+    const pending = {};
+    setManualBusy(true);
     try {
-      if (media.length) { await storeDroppedFile(media[0], $('manVideo')); loaded.push(media[0].name); }
-      if (jsons.length) { await storeDroppedFile(jsons[0], $('manJapanese')); loaded.push(jsons[0].name); }
-      if (srts.length) { await storeDroppedFile(srts[0], $('manChinese')); loaded.push(srts[0].name); }
+      for (const [id, file] of [['manVideo', media[0]], ['manJapanese', jsons[0]], ['manChinese', srts[0]]]) {
+        if (!file) continue;
+        pending[id] = await uploadDroppedFile(file);
+        loaded.push(file.name);
+      }
+      // Commit the group together. A single field can still be filled independently.
+      if (media.length && loaded.length > 1) clearManualDraft();
+      for (const [id, path] of Object.entries(pending)) $(id).value = path;
       if (loaded.length) {
         const extra = unknown.length ? `（已忽略不支持的文件：${unknown.map(f => f.name).join('、')}）` : '';
         showToast(`已自动识别载入：${loaded.join('、')}${extra}`);
@@ -2436,6 +2454,8 @@ document.querySelectorAll('[data-drop-target]').forEach(row => {
       }
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      setManualBusy(false);
     }
   });
 }
@@ -2602,8 +2622,15 @@ function manualPayload() {
 }
 
 $('manAddBtn').onclick = async () => {
-  try { renderState(await api('/api/manual/update', { action: 'add', entry: manualPayload() })); }
+  setManualBusy(true);
+  try {
+    const next = await api('/api/manual/update', { action: 'add', entry: manualPayload() });
+    selectedManualIdx = -1;
+    clearManualDraft();
+    renderState(next);
+  }
   catch (e) { showToast(e.message, true); }
+  finally { setManualBusy(false); }
 };
 
 $('manUpdateBtn').onclick = async () => {
