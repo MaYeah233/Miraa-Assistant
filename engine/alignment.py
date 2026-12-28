@@ -177,7 +177,8 @@ class Engine:
                 return cached
         if song and self.settings.get('portable') and not (self.models / 'torch' / 'hub' / 'checkpoints' / '955717e8-8726e21a.th').is_file():
             raise ValueError('人声分离模型缺失，请在高级设置中安装。')
-        cmd = [self.settings['ffmpeg'], '-nostdin', '-v', 'error', '-i', str(media), '-vn',
+        cmd = [self.settings['ffmpeg'], '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+               '-i', str(media), '-vn',
                '-map', f'0:{index}', '-af', audio_filter(duration)]
         if duration:
             cmd += ['-t', f'{duration:.6f}']

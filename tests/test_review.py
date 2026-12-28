@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import drop_protocol
 import library
@@ -79,6 +80,20 @@ class ReviewTests(unittest.TestCase):
         reopened['lines'][0]['words'][0]['start'] = 1.5
         Review(self.folder).save(self.settings, reopened)
         self.assertEqual((self.folder / '日语逐词.json.bak').read_bytes(), original)
+
+    def test_invalid_track_count_falls_back_to_probe_without_switching_tracks(self):
+        probe = {'streams': [
+            {'codec_type': 'audio', 'index': 0},
+            {'codec_type': 'audio', 'index': 1, 'disposition': {'default': 1}},
+        ]}
+        for value in (None, '2', True, False, 0, -1, 2.5):
+            with self.subTest(count=value):
+                set_media(self.folder, self.folder / 'sample.wav', audio_stream=0, audio_stream_count=value)
+                review = Review(self.folder)
+                self.assertFalse(review.view(self.settings)['multiple_audio'])
+                with patch('review._legacy_probe', return_value=probe):
+                    self.assertTrue(review.view(dict(self.settings, ffmpeg='ffmpeg'))['multiple_audio'])
+                self.assertEqual(review.audio_stream, 0)
 
     def test_conflicting_edits_are_rejected(self):
         path = self.folder / '中文.srt'

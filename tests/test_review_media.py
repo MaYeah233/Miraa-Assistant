@@ -168,13 +168,37 @@ class ReviewMediaTests(unittest.TestCase):
             process.kill.assert_called_once()
             process.stdout.read1.assert_called_once()
 
-    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
-    def test_legacy_video_ticket_uses_probed_duration_and_track(self):
+    def make_delayed_video(self):
         video = self.folder / 'delayed.mkv'
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=6',
                         '-itsoffset', '2', '-f', 'lavfi', '-i', 'sine=frequency=330:d=4',
                         '-c:v', 'ffv1', '-c:a', 'pcm_s16le', str(video)], check=True, timeout=15)
-        set_media(self.folder, video, duration=4, mode='song')
+        return video
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
+    def test_legacy_delayed_video_save_probes_duration_on_fresh_review(self):
+        set_media(self.folder, self.make_delayed_video(), duration=4)
+        manifest = workflow.read_json(self.manifest)
+        for duration in (4, None):
+            with self.subTest(old_duration=duration):
+                if duration is None:
+                    manifest.pop('duration')
+                workflow.write_json(self.manifest, manifest)
+                payload = Review(self.folder).view({})
+                self.assertEqual(payload['duration'], duration)
+                word = payload['lines'][-1]['words'][-1]
+                word['end'] = 6.001
+                with self.assertRaisesRegex(ValueError, '超出媒体时长'):
+                    Review(self.folder).save(self.settings, payload)
+                word['end'] = 6
+                Review(self.folder).save(self.settings, payload)
+                saved = Review(self.folder)
+                self.assertEqual(saved.duration, 6)
+                self.assertEqual(saved.segments[-1]['end'], 6)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
+    def test_legacy_video_ticket_uses_probed_duration_and_track(self):
+        set_media(self.folder, self.make_delayed_video(), duration=4, mode='song')
         native = self.folder / self.info['japanese']
         doc = workflow.read_json(native)
         doc['local_alignment']['mode'] = 'song'

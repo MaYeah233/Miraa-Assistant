@@ -83,6 +83,7 @@ class AlignmentBoundaryTests(unittest.TestCase):
             ('今日はいい天気です。', .35, 15), ('　駅まで歩きましょう。', 31, 40.35))
         result = self.engine.align(range(60*16000), [cue], 'test')
         self.model.align_words.assert_not_called()
+        self.model.hf_tokenizer.encode.assert_called_once_with(text, add_special_tokens=False)
         clip, tokens = self.model.align.call_args.args
         self.assertEqual(len(clip), round(40.75*16000))
         self.assertEqual(''.join(map(chr, tokens)), text)
@@ -90,6 +91,20 @@ class AlignmentBoundaryTests(unittest.TestCase):
         self.assertEqual(''.join(w['word'] for w in segment['words']), text)
         self.assertEqual((segment['start'], segment['end']), (12, 52))
         self.assertEqual(segment['words'][-1]['start'], 42.65)
+
+    def test_long_cue_passes_plain_ids_from_hugging_face_encoding(self):
+        try:
+            from tokenizers import Tokenizer, models, processors
+        except ImportError:
+            self.skipTest('需要 faster-whisper 的 tokenizers 依赖')
+        text = '雨　雪'
+        tokenizer = Tokenizer(models.WordLevel({text: 1, '<s>': 2, '</s>': 3}))
+        tokenizer.post_processor = processors.TemplateProcessing(
+            single='<s> $A </s>', special_tokens=[('<s>', 2), ('</s>', 3)])
+        self.assertEqual(tokenizer.encode(text).ids, [2, 1, 3])
+        self.model.hf_tokenizer = tokenizer
+        self.engine._align_cue(range(35 * 16000), text)
+        self.assertEqual(self.model.align.call_args.args[1], [1])
 
     def test_long_sentence_without_matching_words_reports_line_number(self):
         self.model.align.return_value = None

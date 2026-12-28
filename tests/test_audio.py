@@ -51,13 +51,17 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(len(track), seconds * 16000 + 37)
         np.testing.assert_allclose(track[0:len(track)], np.arange(len(track)) / 16000, atol=1e-6)
 
-    @unittest.skipUnless(shutil.which('ffmpeg'), '需要 FFmpeg')
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 FFprobe')
     def test_decode_reuse_and_cancel_without_partial_cache(self):
         source = self.root / 'test.wav'
         with wave.open(str(source), 'wb') as out:
             out.setparams((1, 2, 16000, 0, 'NONE', ''))
             out.writeframes(b'\x01\x00' * 48000)
-        t = self.engine.audio(source, 'dialogue', 'hash', 'job')
+        with patch.object(alignment.subprocess, 'Popen', wraps=alignment.subprocess.Popen) as launch:
+            t = self.engine.audio(source, 'dialogue', 'hash', 'job')
+        command = launch.call_args.args[0]
+        input_options = command[:command.index('-i')]
+        self.assertEqual(input_options[input_options.index('-protocol_whitelist') + 1], 'file,pipe')
         self.assertEqual(len(t), 48000)
         self.assertEqual(len(t[14000:16400]), 2400)
         with patch('subprocess.Popen', side_effect=AssertionError('缓存命中不应重新解码')):

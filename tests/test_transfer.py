@@ -95,11 +95,81 @@ class Transfers(unittest.TestCase):
             item = self.prepare()
             args = run.call_args.args[0]
             self.assertEqual(args[args.index('-map') + 1], '0:2')
+            self.assertLess(args.index('-protocol_whitelist'), args.index('-i'))
+            self.assertEqual(args[args.index('-protocol_whitelist') + 1], 'file,pipe')
             self.assertEqual(item.media_type, 'video')
             self.assertAlmostEqual(item.metadata['ratio'], 16/9)
             self.assertIsNone(item.metadata['thumbnailPath'])
             run.side_effect = subprocess.TimeoutExpired('ffmpeg', 40)
             self.assertIsNone(self.prepare().thumbnail)
+
+    def test_thumbnail_rebuilds_truncated_or_unreadable_cache(self):
+        info = {'format': {'duration': 6}, 'streams': [{'index': 0, 'codec_type': 'video'}]}
+        jpeg = b'\xff\xd8\xff\xe0frame\xff\xd9'
+        with patch('drop_protocol.probe_media', return_value=info), patch('subprocess.run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=jpeg)
+            self.assertEqual(self.prepare().thumbnail, jpeg)
+            path, = self.cache.iterdir()
+            self.assertEqual(self.prepare().thumbnail, jpeg)
+            run.assert_called_once()
+            path.write_bytes(jpeg[:-2])
+            self.assertEqual(self.prepare().thumbnail, jpeg)
+            self.assertEqual(path.read_bytes(), jpeg)
+            with patch.object(Path, 'read_bytes', side_effect=PermissionError('cache busy')):
+                self.assertEqual(self.prepare().thumbnail, jpeg)
+            self.assertEqual(run.call_count, 3)
+
+    def test_failed_thumbnail_publish_keeps_memory_image_and_cleans_unique_temp_files(self):
+        info = {'format': {'duration': 6}, 'streams': [{'index': 0, 'codec_type': 'video'}]}
+        jpeg = b'\xff\xd8\xff\xe0frame\xff\xd9'
+        attempts = []
+
+        def blocked(source, dest):
+            self.assertEqual(source.parent.resolve(), self.cache.resolve())
+            self.assertEqual(source.read_bytes(), jpeg)
+            self.assertNotEqual(source, dest)
+            self.assertFalse(dest.exists())
+            attempts.append(source)
+            raise PermissionError('cache busy')
+
+        with patch('drop_protocol.probe_media', return_value=info), patch('subprocess.run') as run, \
+                patch.object(Path, 'replace', blocked):
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=jpeg)
+            for _ in range(2):
+                item = self.prepare()
+                self.assertEqual(item.thumbnail, jpeg)
+                self.assertTrue(item.metadata['thumbnailPath'])
+                self.assertEqual(list(self.cache.iterdir()), [])
+            self.assertEqual(len(set(attempts)), 2)
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=jpeg[:-2])
+            self.assertIsNone(self.prepare().thumbnail)
+
+    def test_interrupted_write_preserves_existing_thumbnail(self):
+        info = {'format': {'duration': 6}, 'streams': [{'index': 0, 'codec_type': 'video'}]}
+        old = b'\xff\xd8old\xff\xd9'
+        fresh = b'\xff\xd8new\xff\xd9'
+        create = tempfile.NamedTemporaryFile
+
+        def interrupted(**kwargs):
+            stream = create(**kwargs)
+            write = stream.write
+
+            def write_part(data):
+                write(data[:2])
+                raise OSError('disk full')
+
+            stream.write = write_part
+            return stream
+
+        with patch('drop_protocol.probe_media', return_value=info), patch('subprocess.run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=old)
+            self.assertEqual(self.prepare().thumbnail, old)
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=fresh)
+            with patch.object(Path, 'read_bytes', side_effect=PermissionError('busy')), \
+                    patch.object(tempfile, 'NamedTemporaryFile', interrupted):
+                self.assertEqual(self.prepare().thumbnail, fresh)
+            path, = self.cache.iterdir()
+            self.assertEqual(path.read_bytes(), old)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
     def test_mp3_album_art_and_video_can_share_one_transfer(self):

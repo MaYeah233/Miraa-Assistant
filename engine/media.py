@@ -24,14 +24,19 @@ def select_audio(probe):
     tracks = [s for s in probe.get('streams', []) if s.get('codec_type') == 'audio']
     if not tracks:
         raise ValueError('无法读取音视频：没有可用的音轨。')
+
     # Prefer the designated default, then the most channels, then file order.
-    stream = max(tracks, key=lambda s: (s.get('disposition', {}).get('default', 0), s.get('channels', 0)))
+    def priority(stream):
+        disposition = stream.get('disposition') or {}
+        return disposition.get('default') or 0, stream.get('channels') or 0
+
+    stream = max(tracks, key=priority)
     return stream['index'], len(tracks)
 
 
 def first_video(probe):
     return next((s for s in probe.get('streams', []) if s.get('codec_type') == 'video'
-                 and not s.get('disposition', {}).get('attached_pic')), None)
+                 and not (s.get('disposition') or {}).get('attached_pic')), None)
 
 
 def single_audio_timeline(probe):

@@ -3,6 +3,7 @@
 Discovery and payload shapes were checked against the user's own Miraa device.
 Only explicitly selected files are exposed; no directory-serving endpoint exists.
 """
+from contextlib import suppress
 from pathlib import Path
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,7 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -95,23 +97,42 @@ def check_media_digest(path, actual, *expected):
         raise ValueError(f'音视频与处理时的文件不一致，请恢复原文件或重新处理：{path.name}')
 
 
+def _complete_jpeg(data):
+    # A previous version could leave a truncated JPEG after an interrupted write.
+    return len(data) > 4 and data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
+
+
 def _thumbnail(ffmpeg, media, stream_index, duration, dest):
     """A missing frame or an unwritable cache must not block the transfer."""
+    with suppress(OSError):
+        cached = dest.read_bytes()
+        if _complete_jpeg(cached):
+            return cached
     try:
-        if dest.is_file() and dest.stat().st_size:
-            return dest.read_bytes()
         result = subprocess.run([
-            ffmpeg, '-nostdin', '-v', 'error', '-ss', str(min(duration / 4, 18)), '-i', str(media),
+            ffmpeg, '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+            '-ss', str(min(duration / 4, 18)), '-i', str(media),
             '-map', f'0:{stream_index}', '-frames:v', '1', '-vf', 'scale=480:-2',
             '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1',
         ], capture_output=True, timeout=40, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode or not result.stdout:
-            return None
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(result.stdout)
-        return result.stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
+    if result.returncode or not _complete_jpeg(result.stdout):
+        return None
+    # Publish only a closed, complete file. Concurrent transfers can share this
+    # cache, and the current transfer already has the image in memory.
+    temporary = None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(result.stdout)
+        temporary.replace(dest)
+    except OSError:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+    return result.stdout
 
 
 class Material:

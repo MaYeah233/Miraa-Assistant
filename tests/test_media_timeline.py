@@ -8,11 +8,28 @@ import unittest
 from unittest.mock import patch
 
 from engine import alignment
-from engine.media import audio_cache_name
+from engine.media import audio_cache_name, first_video, select_audio
 from review import Review
 from tests.test_miraa import SampleEngine
 from tests.test_review import make_package, set_media
 import workflow
+
+
+class StreamSelectionTests(unittest.TestCase):
+    def test_null_disposition_and_channels_rank_as_absent(self):
+        tracks = [
+            {'codec_type': 'audio', 'index': 1, 'disposition': None, 'channels': None},
+            {'codec_type': 'audio', 'index': 2, 'disposition': {'default': None}, 'channels': 2},
+            {'codec_type': 'audio', 'index': 3, 'channels': 2},
+        ]
+        self.assertEqual(select_audio({'streams': tracks}), (2, 3))
+        tracks[0]['disposition'] = {'default': 1}
+        self.assertEqual(select_audio({'streams': tracks}), (1, 3))
+
+    def test_null_video_disposition_is_not_an_attached_picture(self):
+        cover = {'codec_type': 'video', 'index': 0, 'disposition': {'attached_pic': 1}}
+        video = {'codec_type': 'video', 'index': 1, 'disposition': None}
+        self.assertIs(first_video({'streams': [cover, video]}), video)
 
 
 class ReviewBoundaryTests(unittest.TestCase):

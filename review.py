@@ -76,7 +76,8 @@ class Review:
         self.media_kind = MEDIA_TYPES[self.video.suffix.lower()].split('/')[0]
         self.duration = self.info.get('duration')
         self.audio_stream = self.info.get('audio_stream')
-        self.audio_stream_count = self.info.get('audio_stream_count', 1)
+        count = self.info.get('audio_stream_count', 1)
+        self.audio_stream_count = count if type(count) is int and count > 0 else None
         self.legacy_vocals = False
         if self.audio_stream is not None and (type(self.audio_stream) is not int or self.audio_stream < 0):
             raise ValueError('无效的音轨编号，请重新处理素材。')
@@ -157,7 +158,8 @@ class Review:
     def probe_duration(self, settings):
         # Old video results counted only decoded samples and may omit a delayed intro.
         simple_audio = self.media_kind == 'audio' and self.video.suffix.lower() != '.m4a'
-        if self.duration and (self.audio_stream is not None or (simple_audio and self.local.get('mode') != 'song')):
+        if self.duration and self.audio_stream_count and (
+                self.audio_stream is not None or (simple_audio and self.local.get('mode') != 'song')):
             return
         if not settings.get('ffmpeg'):
             return
@@ -165,9 +167,12 @@ class Review:
             probe = _legacy_probe(settings['ffmpeg'], self.video, fingerprint(self.video))
             if not self.duration or self.media_kind == 'video':
                 self.duration = media_duration(probe) or self.duration
-            if self.audio_stream is None:
-                self.audio_stream, self.audio_stream_count = select_audio(probe)
-                self.legacy_vocals = single_audio_timeline(probe)
+            if self.audio_stream is None or self.audio_stream_count is None:
+                index, self.audio_stream_count = select_audio(probe)
+                # Recovering a missing count must not change the recorded track.
+                if self.audio_stream is None:
+                    self.audio_stream = index
+                    self.legacy_vocals = single_audio_timeline(probe)
         except (OSError, ValueError):
             pass
 
@@ -180,7 +185,7 @@ class Review:
         self.probe_duration(settings)
         return {
             'revision': self.revision, 'title': self.info['title'], 'duration': self.duration,
-            'duration_ms': self.duration_ms, 'multiple_audio': self.audio_stream_count > 1,
+            'duration_ms': self.duration_ms, 'multiple_audio': (self.audio_stream_count or 1) > 1,
             'lines': [{'words': s['words'], 'chinese': self.cn[i]['text'] if self.cn else None}
                       for i, s in enumerate(self.segments)],
             'flags': self.local.get('review_flags', []),

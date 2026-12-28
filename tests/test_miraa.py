@@ -247,6 +247,10 @@ class QueueUI(unittest.TestCase):
         page.locator('#manualList .list-item').click()
         self.assertTrue(page.locator('#manChinese').input_value().endswith('A.srt'))
         self.manual_drop('B', 'wav', 'json', target='manVideo')
+        self.assertEqual(page.locator('#manualList .selected').count(), 0)
+        page.locator('#manUpdateBtn').click()
+        self.assertIn('请先在下方列表选中', page.locator('#toast').text_content())
+        self.assertEqual(self.controller.manual[0]['title'], 'A 的自定义名称')
         page.locator('#manAddBtn').click()
         page.wait_for_function('state.manual.length === 2')
         first, second = self.controller.manual
@@ -260,16 +264,25 @@ class QueueUI(unittest.TestCase):
     def test_manual_failed_group_preserves_draft_and_single_drop_updates_only_one_field(self):
         self.open_manual()
         page = self.page
+        page.locator('#manAddBtn').click()
+        page.locator('#manualList .list-item').click()
+        page.locator('#manTitle').fill('A 尚未保存的修改')
         before = page.evaluate('manualPayload()')
         page.route("**/api/upload-stream?name=B.json",
                    lambda route: route.fulfill(status=400, json={"error": "模拟中断"}))
         self.manual_drop('B', 'wav', 'json')
         self.assertEqual(page.locator('#toast').text_content(), '模拟中断')
         self.assertEqual(page.evaluate('manualPayload()'), before)
+        self.assertEqual(page.locator('#manualList .selected').count(), 1)
         self.manual_drop('new', 'srt', target='manChinese')
         after = page.evaluate('manualPayload()')
         self.assertTrue(after['chinese'].endswith('new.srt'))
         self.assertEqual(after, dict(before, chinese=after['chinese']))
+        self.assertEqual(page.locator('#manualList .selected').count(), 1)
+        with page.expect_response('**/api/manual/update') as response:
+            page.locator('#manUpdateBtn').click()
+        self.assertTrue(response.value.ok, response.value.text())
+        self.assertEqual(self.controller.manual, [after])
 
     def test_removed_task_stays_removed(self):
         self.add_group("A")

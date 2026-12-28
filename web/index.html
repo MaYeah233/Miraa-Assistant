@@ -2299,8 +2299,10 @@ function setManualBusy(busy) {
     .forEach(el => el.disabled = busy);
 }
 
-function clearManualDraft() {
+function clearManualDraft(next = state) {
+  selectedManualIdx = -1;
   for (const id of ['manVideo', 'manJapanese', 'manChinese', 'manTitle']) $(id).value = '';
+  renderState(next);
 }
 
 // Per-row precise drag & drop
@@ -2625,9 +2627,7 @@ $('manAddBtn').onclick = async () => {
   setManualBusy(true);
   try {
     const next = await api('/api/manual/update', { action: 'add', entry: manualPayload() });
-    selectedManualIdx = -1;
-    clearManualDraft();
-    renderState(next);
+    clearManualDraft(next);
   }
   catch (e) { showToast(e.message, true); }
   finally { setManualBusy(false); }
