@@ -305,6 +305,102 @@ class QueueUI(unittest.TestCase):
         self.assertTrue(response.value.ok, response.value.text())
         self.assertEqual(self.controller.manual, [after])
 
+    def test_switching_directories_never_shows_or_shares_previous_items(self):
+        from tests.test_review import make_package
+        ctrl, page = self.controller, self.page
+        make_package(ctrl.output.parent, ctrl.output)
+        empty = ctrl.output.parent / 'empty'
+        empty.mkdir()
+        page.locator('[data-page=transfer]').click()
+        page.wait_for_function('!state.scanning && state.library_items.length === 1')
+        page.locator('#selectAllLibBtn').click()
+        page.wait_for_function('state.checked.length === 1')
+        previous = page.evaluate('state')
+        gate = threading.Event()
+
+        def scan(root):
+            gate.wait(10)
+            return library.scan_library(root)
+
+        with patch.object(webui, 'scan_library', side_effect=scan), \
+             patch.object(ctrl, 'open_dialog', return_value={'path': str(empty)}), \
+             patch.object(webui, 'diagnose_for_action'), patch.object(webui, 'DropServer') as server:
+            try:
+                # Ordinary refreshes still let the user use the existing selection.
+                page.locator('#refreshLibBtn').click()
+                page.wait_for_function('state.scanning')
+                self.assertTrue(page.locator('#sendCheckedBtn').is_enabled())
+                page.locator('#chooseLibBtn').click()
+                page.wait_for_function('state.library_pending')
+                # A delayed poll for the previous directory must not restore its controls.
+                page.evaluate('s => renderState(s)', previous)
+                self.assertEqual(page.locator('#libraryRootInput').input_value(), str(empty))
+                self.assertEqual(page.locator('#libraryList .list-item').count(), 0)
+                for button in ('selectAllLibBtn', 'sendCheckedBtn', 'openSelectedResultBtn'):
+                    self.assertTrue(page.locator('#' + button).is_disabled())
+                for action in ('toggle', 'all', 'set'):
+                    with self.assertRaisesRegex(ValueError, '扫描'):
+                        ctrl.update_checked(action, previous['checked'][0], ctrl.library_revision)
+                with self.assertRaisesRegex(ValueError, '扫描'):
+                    ctrl.start_sharing(previous)
+            finally:
+                gate.set()
+            page.wait_for_function('!state.scanning && !state.library_pending')
+            self.assertEqual(page.evaluate('state.library_items'), [])
+            self.assertFalse(ctrl.checked)
+            with self.assertRaisesRegex(ValueError, '切换'):
+                ctrl.update_checked('all', None, previous['library_revision'])
+            with self.assertRaisesRegex(ValueError, '切换'):
+                ctrl.start_sharing(previous)
+            server.assert_not_called()
+        page.locator('#useOutputBtn').click()
+        page.wait_for_function('state.library_items.length === 1 && !state.scanning')
+        self.assertFalse(ctrl.checked)
+
+    def test_manual_double_remove_and_edits_from_another_page(self):
+        self.open_manual()
+        page = self.page
+        page.locator('#manAddBtn').click()
+        page.wait_for_function('state.manual.length === 1')
+        self.manual_drop('B', 'wav', 'json')
+        page.locator('#manAddBtn').click()
+        page.wait_for_function('state.manual.length === 2')
+        page.locator('#manualList .list-item').first.click()
+        page.locator('#manTitle').fill('A 的草稿')
+        old = page.evaluate('state.manual_revision')
+        draft = page.evaluate('manualPayload()')
+        other = page.context.browser.new_page()
+        other.set_default_timeout(6000)
+        other.goto(page.url)
+        other.locator('[data-page=advanced]').click()
+        other.locator('#manualList .list-item').first.click()
+        gate = threading.Event()
+        update = self.controller.update_manual
+
+        def delayed(payload):
+            gate.wait(10)
+            return update(payload)
+
+        with patch.object(self.controller, 'update_manual', side_effect=delayed) as requests:
+            try:
+                other.locator('#manRemoveBtn').dblclick()
+                self.assertTrue(other.locator('#manRemoveBtn').is_disabled())
+                self.assertTrue(other.locator('#manUpdateBtn').is_disabled())
+            finally:
+                gate.set()
+            other.wait_for_function('state.manual.length === 1')
+            self.assertEqual(requests.call_count, 1)
+        page.wait_for_function('state.manual.length === 1')
+        self.assertEqual(page.locator('#manualList .selected').count(), 0)
+        self.assertEqual(page.evaluate('manualPayload()'), draft)
+        page.locator('#manUpdateBtn').click()
+        for change in (dict(action='update', index=0, entry=draft), dict(action='remove', indices=[0])):
+            with self.assertRaisesRegex(ValueError, '列表已变更'):
+                update(dict(change, manual_revision=old))
+        saved = workflow.read_json(webui.BASE / 'advanced_queue.json')
+        self.assertEqual([entry['title'] for entry in saved], ['B.wav'])
+        self.assertEqual(saved, self.controller.manual)
+
     def test_removed_task_stays_removed(self):
         self.add_group("A")
         self.page.locator("#clearInputBtn").click()

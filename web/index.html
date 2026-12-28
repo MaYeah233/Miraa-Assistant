@@ -1674,12 +1674,19 @@ async function updateAction(install) {
 $('checkUpdate').onclick = () => updateAction(false);
 $('installUpdate').onclick = () => updateAction(true);
 
-function renderState(next) {
+function renderState(next, manualUpdated = false) {
   if (!next) return;
   if (state && state.pid !== next.pid && (updateStarted || next.update?.result)) {
     sessionStorage.setItem('miraa_updated', '1');
     location.reload();
     return;
+  }
+  if (state && state.pid === next.pid && state.sequence > next.sequence) return;
+  if (state?.library_revision !== next.library_revision) focusedLibraryId = null;
+  if (!manualUpdated && selectedManualIdx >= 0 && state.manual_revision !== next.manual_revision &&
+      JSON.stringify(state.manual[selectedManualIdx]) !== JSON.stringify(next.manual[selectedManualIdx])) {
+    selectedManualIdx = -1;
+    showToast('手动列表已变更，输入内容已保留。请重新选择要操作的素材。', true);
   }
   state = next;
   renderUpdate(next);
@@ -1756,17 +1763,19 @@ function renderState(next) {
   $('libraryRootInput').value = next.library_root;
   const checkedSet = new Set(next.checked || []);
   const readyCount = next.library_items.filter(i => i.ready).length;
-  $('libraryInfo').textContent = next.library_errors && next.library_errors.length
+  $('libraryInfo').textContent = next.library_pending ? '正在扫描新目录…' : next.library_errors?.length
     ? '部分目录无法读取：' + next.library_errors.join('；').slice(0, 120)
     : `${readyCount} 项可投送，已选 ${checkedSet.size} 项（自动刷新）`;
 
-  const lastLibraryKey = JSON.stringify([next.library_items, next.checked, focusedLibraryId]);
+  const lastLibraryKey = JSON.stringify([next.library_pending, next.library_items, next.checked, focusedLibraryId]);
   if (lastLibraryKey !== lastLibrary) {
     lastLibrary = lastLibraryKey;
     const libBox = $('libraryList');
     const prevScroll = libBox.scrollTop;
     libBox.innerHTML = '';
-    if (!next.library_items.length) {
+    if (next.library_pending) {
+      libBox.innerHTML = '<div class="list-empty">正在查找已处理的素材…</div>';
+    } else if (!next.library_items.length) {
       libBox.innerHTML = '<div class="list-empty">还没有可投送的素材，请先在“字幕处理”生成或选择其他目录</div>';
     } else {
       next.library_items.forEach(item => {
@@ -1775,7 +1784,7 @@ function renderState(next) {
         row.onclick = () => {
           focusedLibraryId = item.id;
           if (item.ready) {
-            api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
+            checkLibrary('toggle', item.id);
           } else {
             renderState(state);
           }
@@ -1788,7 +1797,7 @@ function renderState(next) {
         chk.onclick = e => {
           e.stopPropagation();
           focusedLibraryId = item.id;
-          if (item.ready) api('/api/library/check', { action: 'toggle', id: item.id }).then(renderState).catch(e => showToast(e.message, true));
+          if (item.ready) checkLibrary('toggle', item.id);
         };
         const main = document.createElement('div');
         main.className = 'list-main';
@@ -1810,7 +1819,10 @@ function renderState(next) {
 
   // Share buttons
   const shareBusy = next.sharing || next.sharing_preparing;
-  $('sendCheckedBtn').disabled = shareBusy;
+  $('selectAllLibBtn').disabled = next.library_pending || !readyCount;
+  $('clearSelLibBtn').disabled = next.library_pending || !checkedSet.size;
+  $('openSelectedResultBtn').disabled = next.library_pending;
+  $('sendCheckedBtn').disabled = shareBusy || next.library_pending || !checkedSet.size;
   $('manualSendBtn').disabled = shareBusy;
   $('stopShareBtn').disabled = !shareBusy;
   $('manualStopBtn').disabled = !shareBusy;
@@ -1947,6 +1959,11 @@ function renderInstallerProgress(inst) {
 
 }
 
+function componentSize(mb) {
+  if (mb < 1) return Math.max(1, Math.round(mb * 1024)) + ' KB';
+  return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : Math.round(mb) + ' MB';
+}
+
 function renderInitStatus(data) {
   if (!data) return;
   initStatus = data;
@@ -1995,7 +2012,7 @@ function renderInitStatus(data) {
   comps.forEach(c => {
     const el = document.createElement('div');
     el.className = 'dep-item';
-    const sizeText = c.size_mb ? ` · 约 ${c.size_mb >= 1000 ? (c.size_mb / 1024).toFixed(2) + ' GB' : c.size_mb + ' MB'}` : '';
+    const sizeText = c.size_mb ? ' · 约 ' + componentSize(c.size_mb) : '';
     el.innerHTML = `
       <div class="dep-head">
         <span class="dep-title"></span>
@@ -2078,8 +2095,7 @@ function renderSetupComponents(data) {
       row.querySelector('strong').textContent = name;
       row.querySelector('small').textContent = hint;
       if (c.size_mb && c.id !== 'ffmpeg') {
-        row.lastElementChild.textContent = '约 ' + (c.size_mb >= 1024
-          ? (c.size_mb / 1024).toFixed(2) + ' GB' : Math.round(c.size_mb) + ' MB');
+        row.lastElementChild.textContent = '约 ' + componentSize(c.size_mb);
       }
       pending.append(row);
     }
@@ -2547,19 +2563,17 @@ async function refreshLibrary() {
 }
 $('listenRefresh').onclick = $('refreshLibBtn').onclick = refreshLibrary;
 
-$('selectAllLibBtn').onclick = async () => {
-  try { renderState(await api('/api/library/check', { action: 'all' })); }
+async function checkLibrary(action, id) {
+  try { renderState(await api('/api/library/check', { action, id, library_revision: state.library_revision })); }
   catch (e) { showToast(e.message, true); }
-};
-
-$('clearSelLibBtn').onclick = async () => {
-  try { renderState(await api('/api/library/check', { action: 'clear' })); }
-  catch (e) { showToast(e.message, true); }
-};
+}
+$('selectAllLibBtn').onclick = () => checkLibrary('all');
+$('clearSelLibBtn').onclick = () => checkLibrary('clear');
 
 $('sendCheckedBtn').onclick = async () => {
   try {
-    const next = await api('/api/share/start', { source: 'library', settings: collectSettings() });
+    const next = await api('/api/share/start', { source: 'library', settings: collectSettings(),
+      library_revision: state.library_revision, checked: state.checked });
     settingsDirty = false;
     renderState(next);
   } catch (e) {
@@ -2568,8 +2582,8 @@ $('sendCheckedBtn').onclick = async () => {
   }
 };
 
-$('stopShareBtn').onclick = async () => {
-  try { renderState(await api('/api/share/stop', {})); }
+$('manualStopBtn').onclick = $('stopShareBtn').onclick = async () => {
+  try { renderState(await api('/api/share/stop', { share_revision: state.share_revision })); }
   catch (e) { showToast(e.message, true); }
 };
 
@@ -2634,20 +2648,19 @@ $('manAddBtn').onclick = async () => {
   finally { setManualBusy(false); }
 };
 
-$('manUpdateBtn').onclick = async () => {
+async function editManual(action) {
   if (selectedManualIdx < 0) return showToast('请先在下方列表选中一条手动记录', true);
-  try { renderState(await api('/api/manual/update', { action: 'update', index: selectedManualIdx, entry: manualPayload() })); }
-  catch (e) { showToast(e.message, true); }
-};
-
-$('manRemoveBtn').onclick = async () => {
-  if (selectedManualIdx < 0) return showToast('请先在下方列表选中一条手动记录', true);
+  const change = action === 'remove' ? {indices: [selectedManualIdx]} : {index: selectedManualIdx, entry: manualPayload()};
+  setManualBusy(true);
   try {
-    const next = await api('/api/manual/update', { action: 'remove', indices: [selectedManualIdx] });
-    selectedManualIdx = -1;
-    renderState(next);
+    const next = await api('/api/manual/update', { action, manual_revision: state.manual_revision, ...change });
+    if (action === 'remove') selectedManualIdx = -1;
+    renderState(next, true);
   } catch (e) { showToast(e.message, true); }
-};
+  finally { setManualBusy(false); }
+}
+$('manUpdateBtn').onclick = () => editManual('update');
+$('manRemoveBtn').onclick = () => editManual('remove');
 
 $('manImportBtn').onclick = async () => {
   try {
@@ -2662,7 +2675,8 @@ $('manImportBtn').onclick = async () => {
 
 $('manualSendBtn').onclick = async () => {
   try {
-    const next = await api('/api/share/start', { source: 'manual', settings: collectSettings() });
+    const next = await api('/api/share/start', { source: 'manual', settings: collectSettings(),
+      manual_revision: state.manual_revision });
     settingsDirty = false;
     renderState(next);
   } catch (e) {
@@ -2714,11 +2728,6 @@ $('depErrCloseBtn').onclick = () => $('depErrorModal').classList.remove('show');
 $('depErrFixBtn').onclick = () => {
   $('depErrorModal').classList.remove('show');
   openWizard();
-};
-
-$('manualStopBtn').onclick = async () => {
-  try { renderState(await api('/api/share/stop', {})); }
-  catch (e) { showToast(e.message, true); }
 };
 
 $('shutdownBtn').onclick = async () => {

@@ -338,6 +338,12 @@ const reviewEditor = (() => {
     }
   }
 
+  function outsideClip(start, end) {
+    // A retained legacy AAC word can end just beyond the playable samples.
+    const audibleEnd = Math.min(end, (doc.duration_ms ?? Infinity) / 1000);
+    return start < clip.start || audibleEnd > clip.start + clip.duration + .01;
+  }
+
   async function loadClip() {
     stopClip();
     request?.abort();
@@ -366,7 +372,7 @@ const reviewEditor = (() => {
       el('To').textContent = fmt(start + clip.duration);
       el('AudioState').textContent = '';
       el('PlayWord').disabled = false;
-      el('PlayLine').disabled = words[0].start < start || words.at(-1).end > start + clip.duration + .01;
+      el('PlayLine').disabled = outsideClip(words[0].start, words.at(-1).end);
       drawWave();
     } catch (error) {
       if (request === active) el('AudioState').textContent = error.message || '暂时无法试听';
@@ -474,14 +480,29 @@ const reviewEditor = (() => {
     el('Checked').checked = reviewed.has(index + 1);
     el('Flag').hidden = !pending(index);
     el('Flag').textContent = flags.get(index + 1) || '';
-    el('Words').replaceChildren(...row.words.map((w, i) => {
-      const btn = document.createElement('button');
-      btn.textContent = w.word;
+    // A field's change event runs between pointerdown and click. Keep the
+    // pressed word button alive while committing the previous edit.
+    const buttons = el('Words');
+    if (buttons.childElementCount !== row.words.length) {
+      buttons.replaceChildren(...row.words.map((_, i) => {
+        const btn = document.createElement('button');
+        // Defer blur until click: a longer correction can move this target
+        // out from under the pointer even when its DOM node survives.
+        btn.onmousedown = event => { if (event.button === 0) event.preventDefault(); };
+        btn.onclick = () => {
+          if (!apply()) return;
+          btn.focus({preventScroll:true});
+          select(index, i);
+        };
+        return btn;
+      }));
+    }
+    row.words.forEach((w, i) => {
+      const btn = buttons.children[i];
+      if (btn.textContent !== w.word) btn.textContent = w.word;
       btn.setAttribute('aria-pressed', i === wordIndex);
       btn.title = fmt(w.start) + ' – ' + fmt(w.end);
-      btn.onclick = () => { if (apply()) select(index, i); };
-      return btn;
-    }));
+    });
     el('Translation').textContent = row.chinese || '';
     el('Text').value = current().word;
     el('Start').value = current().start.toFixed(3);
@@ -508,7 +529,7 @@ const reviewEditor = (() => {
     el('Next').disabled = index === entries.length - 1;
     if (el('Editor').hidden) return;
     renderControls();
-    if (reload || current().start < clip.start || current().end > clip.start + clip.duration + .01) loadClip();
+    if (reload || outsideClip(current().start, current().end)) loadClip();
   }
 
   function boundsMs() {
@@ -528,7 +549,9 @@ const reviewEditor = (() => {
       status('请填写日语词语和中文译文。', true);
       return false;
     }
-    if (!(before <= startMs && startMs < endMs && endMs <= after)) {
+    const retainedTail = index === doc.lines.length - 1 && wordIndex === line().words.length - 1 &&
+      endMs === doc.legacy_end_ms && startMs < after;
+    if (!(before <= startMs && startMs < endMs && (endMs <= after || retainedTail))) {
       status('起止时间须在 ' + fmt(before / 1000) + ' 和 ' + (isFinite(after) ? fmt(after / 1000) : '音频末尾') + ' 之间，且结束晚于开始。', true);
       return false;
     }
@@ -546,7 +569,7 @@ const reviewEditor = (() => {
     updateEntry(index);
     renderCount();
     renderControls();
-    if (clip && (start < clip.start || end > clip.start + clip.duration + .01)) loadClip();
+    if (clip && outsideClip(start, end)) loadClip();
     return true;
   }
 
@@ -633,6 +656,7 @@ const reviewEditor = (() => {
 
   let lastResults;
   function renderLibrary(next) {
+    el('Save').textContent = next.sharing || next.sharing_preparing ? '停止投送并保存' : '保存校对';
     if (!panel.hidden) return;
     const query = $('listenSearch').value.trim().toLowerCase();
     const items = next.library_items.filter(item => item.reviewable);
@@ -749,7 +773,9 @@ const reviewEditor = (() => {
     }
   };
   el('Undo').onclick = () => {
-    const item = undo.pop();
+    // Invalid fields have not entered the undo stack. Discard just those
+    // fields first, leaving the previous valid edit available for undo.
+    const item = apply() ? undo.pop() : null;
     if (item) {
       const row = doc.lines[item.index];
       row.words[item.wordIndex] = item.word;
@@ -767,13 +793,30 @@ const reviewEditor = (() => {
   el('Save').onclick = async () => {
     if (!apply()) return;
     pause();
+    const stopSharing = state.sharing || state.sharing_preparing;
+    const revision = state.share_revision;
+    if (stopSharing && !confirm('停止投送会中断所有设备正在进行的下载。确定停止投送并保存校对吗？')) return;
     saving = true;
     panel.inert = true;
     try {
+      if (stopSharing) {
+        status('正在停止投送…');
+        let next = await api('/api/share/stop', {share_revision:revision});
+        const deadline = performance.now() + 10000;
+        while (next.sharing_preparing && next.share_revision === revision && performance.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+          next = await api('/api/state');
+        }
+        renderState(next);
+        if (next.sharing || next.sharing_preparing || next.share_revision !== revision) {
+          throw Error('投送仍在进行或已切换，本次修改尚未保存，请稍后重试。');
+        }
+      }
       const saved = await api('/api/review/save', {
         id:doc.id, revision:doc.revision, lines:doc.lines, reviewed:[...reviewed]
       });
       doc.revision = saved.revision;
+      doc.legacy_end_ms = saved.legacy_end_ms;
       dirty = false;
       undo = [];
       el('Undo').disabled = el('Save').disabled = true;

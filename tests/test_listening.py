@@ -5,8 +5,10 @@ import subprocess
 import unittest
 import wave
 
+from drop_protocol import DropServer, Material
 from tests import test_miraa
-from tests.test_review import make_package, set_media
+from tests.test_review import make_package, set_media, set_words
+from workflow import read_json
 
 
 @unittest.skipUnless(os.getenv('MIRAA_BROWSER_TESTS') == '1', '设置 MIRAA_BROWSER_TESTS=1 启用界面检查')
@@ -117,6 +119,121 @@ class ListeningUI(unittest.TestCase):
         self.page.once('dialog', lambda dialog: dialog.accept())
         self.page.locator('#rvClose').click()
         self.item.wait_for()
+
+    def test_single_click_switches_words_even_if_previous_word_grows(self):
+        set_words(self.folder, 0, [dict(word='水', start=1.1, end=2), dict(word='です', start=2, end=2.9)])
+        self.open_player()
+        self.panel.locator('#rvEditToggle').click()
+        field = self.panel.locator('#rvText')
+        words = self.panel.locator('#rvWords button')
+        for value in ('これはきれいなお水', 'お水'):
+            words.first.click()
+            field.fill(value)
+            words.nth(1).click()
+            self.assertEqual(words.nth(1).get_attribute('aria-pressed'), 'true')
+            self.assertEqual(field.input_value(), 'です')
+        field.fill('でした')
+        with self.page.expect_response('**/api/review/save') as response:
+            self.panel.locator('#rvSave').click()
+        self.assertTrue(response.value.ok, response.value.text())
+        first = read_json(self.folder / '日语逐词.json')['output']['segments'][0]
+        self.assertEqual([w['word'] for w in first['words']], ['お水', 'でした'])
+        self.assertIn('お水でした', (self.folder / '日语.srt').read_text(encoding='utf-8'))
+
+    def test_undo_discards_invalid_field_before_previous_translation(self):
+        self.open_player()
+        self.panel.locator('#rvEditToggle').click()
+        self.panel.locator('#rvChinese').fill('第一句已修正')
+        self.panel.locator('#rvNext').click()
+        end = self.panel.locator('#rvEnd')
+        end.fill('6.001')
+        undo = self.panel.locator('#rvUndo')
+        undo.click()
+        self.assertEqual(end.input_value(), '4.900')
+        self.assertEqual(self.rows.nth(1).get_attribute('aria-current'), 'true')
+        self.assertIn('第一句已修正', self.rows.first.inner_text())
+        self.assertTrue(self.panel.locator('#rvSave').is_enabled())
+        undo.click()
+        self.assertEqual(self.panel.locator('#rvChinese').input_value(), '是水')
+        self.assertTrue(self.panel.locator('#rvSave').is_disabled())
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
+    def test_stop_sharing_and_save_without_losing_edits_or_stopping_another_session(self):
+        controller = self.controller
+        controller.settings['ffmpeg'] = shutil.which('ffmpeg')
+        item = Material(controller.library_items[0]['entry'], controller.settings['ffmpeg'],
+                        controller.output.parent / 'cache')
+        server = DropServer([item], '127.0.0.1').start(advertise=False)
+        self.addCleanup(server.stop)
+        with controller.lock:
+            controller.server = server
+            controller.share_revision += 1
+        self.page.wait_for_function('state.sharing')
+        self.open_player()
+        self.panel.locator('#rvEditToggle').click()
+        chinese = self.panel.locator('#rvChinese')
+        chinese.fill('这是水')
+        save = self.panel.locator('#rvSave')
+        self.assertIn('停止投送', save.inner_text())
+        self.page.once('dialog', lambda dialog: dialog.dismiss())
+        save.click()
+        self.assertIs(controller.server, server)
+        self.assertEqual(chinese.input_value(), '这是水')
+        self.assertTrue(save.is_enabled())
+
+        def change_session(dialog):
+            # Simulate another window starting a new session while the dialog is open.
+            with controller.lock:
+                controller.share_revision += 1
+            dialog.accept()
+
+        self.page.once('dialog', change_session)
+        with self.page.expect_response('**/api/share/stop') as response:
+            save.click()
+        self.assertEqual(response.value.status, 400)
+        self.assertIs(controller.server, server)
+        self.assertEqual(chinese.input_value(), '这是水')
+        self.page.wait_for_function('revision => state.share_revision === revision', arg=controller.share_revision)
+        self.page.once('dialog', lambda dialog: dialog.accept())
+        with self.page.expect_response('**/api/review/save') as response:
+            save.click()
+        self.assertTrue(response.value.ok, response.value.text())
+        self.assertIsNone(controller.server)
+        self.assertFalse(controller.sharing_preparing)
+        self.assertTrue(server.stopping.is_set())
+        self.panel.locator('#rvClose').click()
+        self.open_player()
+        self.panel.locator('#rvEditToggle').click()
+        self.assertEqual(chinese.input_value(), '这是水')
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
+    def test_legacy_aac_tail_allows_navigation_and_translation_only_save(self):
+        video = self.folder / 'legacy.mp4'
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=160x90:d=6',
+                        '-f', 'lavfi', '-i', 'sine=d=6:frequency=440', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)],
+                       check=True, timeout=15)
+        set_media(self.folder, video, audio_stream=None, duration=6.014)
+        set_words(self.folder, -1, [dict(word='雨です', start=4.1, end=6.014)])
+        self.controller.settings['ffmpeg'] = shutil.which('ffmpeg')
+        self.controller.refresh_library()
+        self.page.wait_for_function("state.library_items.some(i => i.entry.video.endsWith('legacy.mp4'))")
+        self.item.click()
+        self.panel.locator('#rvEditToggle').click()
+        self.panel.locator('#rvNext').click()
+        end = self.panel.locator('#rvEnd')
+        self.assertEqual(end.input_value(), '6.014')
+        self.page.wait_for_function("!document.getElementById('rvPlayLine').disabled")
+        self.panel.locator('#rvPrev').click()
+        self.assertEqual(self.panel.locator('#rvPosition').inner_text(), '第 1 / 2 句')
+        self.panel.locator('#rvChinese').fill('这是水')
+        with self.page.expect_response('**/api/review/save') as response:
+            self.panel.locator('#rvSave').click()
+        self.assertTrue(response.value.ok, response.value.text())
+        self.assertEqual(read_json(self.folder / '日语逐词.json')['output']['segments'][-1]['end'], 6.014)
+        self.panel.locator('#rvNext').click()
+        end.fill('6.001')
+        self.panel.locator('#rvSave').click()
+        self.assertIn('起止时间', self.panel.locator('#rvStatus').inner_text())
 
     def test_last_word_uses_rounded_millisecond_boundary_for_saving_and_navigation(self):
         self.write_wav(78399)  # 4.8999375 s; last word ends at 4.900 s.

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from drop_protocol import DropServer, Material
 from engine.media import probe_media
@@ -14,6 +14,7 @@ from library import scan_library
 from review import Review
 from tests.test_review import make_package, set_media
 from workflow import read_json, write_json
+import webui
 
 
 class Transfers(unittest.TestCase):
@@ -28,6 +29,49 @@ class Transfers(unittest.TestCase):
         items, errors = scan_library(folder or self.folder)
         self.assertFalse(errors)
         return Material(items[0]['entry'], ffmpeg, self.cache)
+
+    def test_only_the_displayed_selection_or_manual_revision_can_be_shared(self):
+        self.enterContext(patch.object(webui, 'BASE', self.root))
+        self.enterContext(patch.object(webui, 'load_settings', return_value={'ffmpeg': 'ffmpeg'}))
+        for name in ('sync_active_ffmpeg', 'save_settings', 'diagnose_for_action'):
+            self.enterContext(patch.object(webui, name))
+        self.enterContext(patch.object(webui, 'network_addresses', return_value=[('test', '127.0.0.1')]))
+        # Run scan/start/stop synchronously without opening a network listener.
+        self.enterContext(patch('webui.threading.Thread', side_effect=lambda target, daemon: Mock(start=target)))
+        self.enterContext(patch('webui.DropServer'))
+        material = self.enterContext(patch('webui.Material'))
+        ctrl = webui.WebController()
+
+        def post(path, **payload):
+            return ctrl.handle_api('POST', '/api/' + path, {}, payload)[1]
+
+        snapshot = post('library/root', root=str(self.folder))
+        revision = snapshot['library_revision']
+        selected = post('library/check', action='all', library_revision=revision)
+        entry = selected['library_items'][0]['entry']
+        with self.assertRaisesRegex(ValueError, '勾选'):
+            post('share/start', source='library', library_revision=revision, checked=[])
+        material.assert_not_called()
+        first = post('share/start', source='library', library_revision=revision, checked=selected['checked'])
+        self.assertTrue(first['sharing'])
+        self.assertEqual(material.call_args.args[0], entry)
+        post('share/stop', share_revision=first['share_revision'])
+
+        queue = post('manual/update', action='add', entry=entry)
+        old = queue['manual_revision']
+        queue = post('manual/update', action='update', index=0, manual_revision=old, entry=dict(entry, title='新标题'))
+        with self.assertRaisesRegex(ValueError, '列表已变更'):
+            post('share/start', source='manual', manual_revision=old)
+        second = post('share/start', source='manual', manual_revision=queue['manual_revision'])
+        self.assertTrue(second['sharing'])
+        self.assertEqual(material.call_args.args[0]['title'], '新标题')
+        with self.assertRaisesRegex(ValueError, '刷新页面'):
+            post('share/stop')
+        with self.assertRaisesRegex(ValueError, '任务已变更'):
+            post('share/stop', share_revision=first['share_revision'])
+        self.assertFalse(ctrl.share_cancel.is_set())
+        self.assertTrue(ctrl.get_state()['sharing'])
+        post('share/stop', share_revision=second['share_revision'])
 
     def test_external_file_replacement_cannot_mix_new_media_with_old_subtitles(self):
         info = read_json(self.manifest)
