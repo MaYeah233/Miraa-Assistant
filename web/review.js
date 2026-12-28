@@ -7,7 +7,8 @@ const reviewEditor = (() => {
     return Math.floor(t / 60000) + ':' + String(Math.floor(t / 1000) % 60).padStart(2, '0')
       + '.' + String(t % 1000).padStart(3, '0');
   };
-  const ms = value => Math.round(value * 1000) / 1000;
+  const millis = value => Math.round(value * 1000);
+  const ms = value => millis(value) / 1000;
   let doc, index = 0, wordIndex = 0, dirty = false, saving = false, openSeq = 0;
   let flags, reviewed, entries, undo = [];
   let audio, gain, clip, source, frame, request, dragging, playingButton;
@@ -232,7 +233,9 @@ const reviewEditor = (() => {
       showPlaying(false);
       mediaMessage('无法播放，请检查素材文件和 FFmpeg。仍可查看字幕或打开校对。');
     };
-    player.src = doc.media_url;
+    // A browser may silently pick a different language on multi-track media.
+    if (doc.multiple_audio && doc.fallback_url) useFallback(0);
+    else player.src = doc.media_url;
     el('Media').replaceChildren(player);
     volume();
     updateDuration();
@@ -508,27 +511,28 @@ const reviewEditor = (() => {
     if (reload || current().start < clip.start || current().end > clip.start + clip.duration + .01) loadClip();
   }
 
-  function bounds() {
+  function boundsMs() {
     const words = line().words;
     const prev = words[wordIndex - 1] || doc.lines[index - 1]?.words.at(-1);
     const next = words[wordIndex + 1] || doc.lines[index + 1]?.words[0];
-    return [prev?.end ?? 0, next?.start ?? doc.duration ?? Infinity];
+    return [millis(prev?.end ?? 0), next ? millis(next.start) : (doc.duration_ms ?? Infinity)];
   }
 
   function apply() {
     if (!doc || saving) return false;
     if (el('Editor').hidden) return true;
-    const start = ms(el('Start').valueAsNumber), end = ms(el('End').valueAsNumber);
-    const [before, after] = bounds();
+    const startMs = millis(el('Start').valueAsNumber), endMs = millis(el('End').valueAsNumber);
+    const [before, after] = boundsMs();
     const word = el('Text').value, chinese = line().chinese === null ? null : el('Chinese').value;
     if (!word || (chinese !== null && !chinese.trim())) {
       status('请填写日语词语和中文译文。', true);
       return false;
     }
-    if (!(before <= start && start < end && end <= after + 1e-7)) {
-      status('起止时间须在 ' + fmt(before) + ' 和 ' + (isFinite(after) ? fmt(after) : '音频末尾') + ' 之间，且结束晚于开始。', true);
+    if (!(before <= startMs && startMs < endMs && endMs <= after)) {
+      status('起止时间须在 ' + fmt(before / 1000) + ' 和 ' + (isFinite(after) ? fmt(after / 1000) : '音频末尾') + ' 之间，且结束晚于开始。', true);
       return false;
     }
+    const start = startMs / 1000, end = endMs / 1000;
     const checked = el('Checked').checked;
     const w = current();
     if (w.word === word && w.start === start && w.end === end && chinese === line().chinese
@@ -704,10 +708,11 @@ const reviewEditor = (() => {
     if (!dragging || !clip) return;
     const rect = el('Wave').getBoundingClientRect();
     const t = clip.start + (e.clientX - rect.left) / rect.width * clip.duration;
-    const [before, after] = bounds();
-    const min = dragging === 'Start' ? before : current().start + .001;
-    const max = dragging === 'Start' ? current().end - .001 : after;
-    el(dragging).value = Math.min(max, clip.start + clip.duration, Math.max(min, clip.start, t)).toFixed(3);
+    const [before, after] = boundsMs();
+    const min = dragging === 'Start' ? before : millis(current().start) + 1;
+    const max = dragging === 'Start' ? millis(current().end) - 1 : after;
+    const point = Math.min(max, millis(clip.start + clip.duration), Math.max(min, millis(clip.start), millis(t)));
+    el(dragging).value = (point / 1000).toFixed(3);
     drawWave();
   };
   el('Wave').onlostpointercapture = () => {

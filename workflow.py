@@ -133,13 +133,17 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
             media_hash = digest_file(job['video'])
             mode = job.get('mode') or settings.get('mode', 'song')
             audio = engine.audio(job['video'], mode, media_hash, job_id)
+            duration = getattr(audio, 'duration', len(audio) / 16000)
+            track = {}
+            if getattr(audio, 'audio_stream', None) is not None:
+                track = {'audio_stream': audio.audio_stream, 'audio_stream_count': audio.audio_stream_count}
             # The archive SRT contains decoded text. Parsing it again strips literal <...>.
-            validate_cues(jp, len(audio) / 16000)
+            validate_cues(jp, duration)
             original_text = [cue['text'] for cue in jp]
             segments = engine.align(audio, jp, job_id)
             if [s['text'] for s in segments] != original_text:
                 raise ValueError('对齐结果与输入日语原文不符，已停止导出。')
-            native = make_native(segments, {'source_text_preserved': True, 'mode': mode, 'audio_sha256': media_hash,
+            native = make_native(segments, {**track, 'source_text_preserved': True, 'mode': mode, 'audio_sha256': media_hash,
                 'alignment_subtitle_sha256': digest_file(primary), 'machine_estimated_timing': True,
                 'method': 'htdemucs vocals + sentence-bounded stable-ts medium' if mode == 'song' else 'sentence-bounded stable-ts medium'})
             native_path = folder / '日语逐词.json'
@@ -167,7 +171,7 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
             row.update(status='complete', video=video_entry, japanese='日语逐词.json',
                        chinese='中文.srt' if cn else '', sync_chinese=True, lines=len(jp),
                        fragments=len(native['output']['word_timestamps']), video_sha256=media_hash,
-                       duration=len(audio) / 16000, mode=mode, review_flags=native['local_alignment']['review_flags'])
+                       duration=duration, mode=mode, review_flags=native['local_alignment']['review_flags'], **track)
             write_json(folder / 'material.json', row)
             report_job = {'id': job_id, 'status': 'complete', 'media': str(folder / video_entry) if not Path(video_entry).is_absolute() else video_entry,
                           'json': str(native_path), 'japanese_srt': str(folder / '日语.srt'),

@@ -1,4 +1,5 @@
 """Optional in-app review of completed Miraa packages. Only edit known output files."""
+from functools import lru_cache
 from pathlib import Path
 import hashlib
 import math
@@ -6,8 +7,10 @@ import re
 import subprocess
 import tempfile
 
-from drop_protocol import validate_native
+from drop_protocol import check_media_digest, fingerprint, validate_native
 from engine.core import write_srt
+from engine.media import (audio_cache_name, audio_filter, media_duration, probe_media,
+                          select_audio, single_audio_timeline)
 from file_batch import publish_files
 from subtitle_sync import parse_srt, synchronize_cues
 from workflow import now, read_json, write_json
@@ -21,6 +24,22 @@ MEDIA_TYPES = {
     '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.m4a': 'audio/mp4',
     '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.flac': 'audio/flac',
 }
+
+
+@lru_cache(maxsize=64)
+def _media_digest(path, identity):
+    # Reuse the check across range requests and waveform edits until the file changes.
+    with path.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if fingerprint(path) != identity:
+        raise ValueError('音视频在读取期间发生变化，请重新打开。')
+    return digest
+
+
+@lru_cache(maxsize=64)
+def _legacy_probe(ffmpeg, path, identity):
+    # Repeated waveform and seek requests for old packages share this probe.
+    return probe_media(ffmpeg, path)
 
 
 def _revision(folder, names):
@@ -56,13 +75,25 @@ class Review:
             raise ValueError('不支持此音视频格式。')
         self.media_kind = MEDIA_TYPES[self.video.suffix.lower()].split('/')[0]
         self.duration = self.info.get('duration')
-        if audio_only and self.info.get('mode') in ('song', 'dialogue'):
+        self.audio_stream = self.info.get('audio_stream')
+        count = self.info.get('audio_stream_count', 1)
+        self.audio_stream_count = count if type(count) is int and count > 0 else None
+        self.legacy_vocals = False
+        if self.audio_stream is not None and (type(self.audio_stream) is not int or self.audio_stream < 0):
+            raise ValueError('无效的音轨编号，请重新处理素材。')
+        expected = self.info.get('video_sha256')
+        if audio_only and expected and self.info.get('mode') in ('song', 'dialogue'):
             self.local = {'mode': self.info['mode']}
+        else:
+            self.native = read_json(self.folder / NATIVE)
+            validate_native(self.native)
+            self.segments = self.native['output']['segments']
+            self.local = self.native.setdefault('local_alignment', {})
+        original = self.local.get('audio_sha256')
+        if expected or original:
+            check_media_digest(self.video, _media_digest(self.video, fingerprint(self.video)), expected, original)
+        if audio_only:
             return
-        self.native = read_json(self.folder / NATIVE)
-        validate_native(self.native)
-        self.segments = self.native['output']['segments']
-        self.local = self.native.setdefault('local_alignment', {})
         self.cn = None
         if self.info.get('chinese'):
             self.cn = parse_srt((self.folder / CN).read_text(encoding='utf-8-sig'))
@@ -70,36 +101,51 @@ class Review:
                 raise ValueError('日语和中文的句数不匹配，无法同步校对。')
 
     def _audio_file(self, settings, original):
-        key = self.info.get('video_sha256', '')
-        if not original and re.fullmatch('[0-9a-f]{64}', key):
-            name = 'vocals_16k.wav' if self.local.get('mode') == 'song' else 'mix_16k.wav'
+        key = self.info.get('video_sha256') or ''
+        mode = self.local.get('mode')
+        if not original and self.audio_stream is not None and re.fullmatch('[0-9a-f]{64}', key):
+            name = audio_cache_name(mode, self.audio_stream)
             path = Path(settings['cache']) / key / name
+            if mode == 'song' and self.legacy_vocals and not path.is_file():
+                path = path.with_name('vocals_16k.wav')
             if path.is_file():
                 return path
         return self.video
 
     def vocals_file(self, settings):
         if self.local.get('mode') == 'song':
+            self.probe_duration(settings)
             path = self._audio_file(settings, False)
             if path != self.video and path.resolve() == Path(settings['cache']).resolve() / path.parent.name / path.name:
                 return path.resolve()
         return None
 
+    def _audio_filter(self, start):
+        tail = self.duration - start if self.duration and self.media_kind == 'video' else None
+        return audio_filter(tail)
+
     def transcode(self, settings, start):
         """Stream from a requested time. Closing this iterator also stops FFmpeg."""
+        self.probe_duration(settings)
         command = [
             settings['ffmpeg'], '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
             '-ss', f'{start:.6f}', '-i', str(self.video), '-sn', '-dn', '-ac', '2',
+            '-af', self._audio_filter(start),
         ]
+        # Legacy results without a recorded stream can still use FFmpeg's automatic selection.
+        if self.audio_stream is not None:
+            if self.media_kind == 'video':
+                command += ['-map', '0:V:0?']
+            command += ['-map', f'0:{self.audio_stream}']
         if self.media_kind == 'video':
             command += [
-                '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'libvpx', '-threads', '2',
+                '-c:v', 'libvpx', '-threads', '2',
                 '-vf', "scale='min(iw,1280)':'min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2",
                 '-deadline', 'realtime', '-cpu-used', '6', '-b:v', '2M', '-pix_fmt', 'yuv420p',
                 '-c:a', 'libopus', '-b:a', '128k', '-f', 'webm', '-live', '1', '-cluster_time_limit', '500',
             ]
         else:
-            command += ['-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '160k', '-f', 'mp3']
+            command += ['-vn', '-c:a', 'libmp3lame', '-b:a', '160k', '-f', 'mp3']
         with subprocess.Popen(command + ['pipe:1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
             try:
@@ -110,26 +156,36 @@ class Review:
                     process.kill()
 
     def probe_duration(self, settings):
-        if self.duration:
+        # Old video results counted only decoded samples and may omit a delayed intro.
+        simple_audio = self.media_kind == 'audio' and self.video.suffix.lower() != '.m4a'
+        if self.duration and self.audio_stream_count and (
+                self.audio_stream is not None or (simple_audio and self.local.get('mode') != 'song')):
             return
-        # Older packages did not store duration.
-        ffmpeg = Path(settings['ffmpeg'])
-        probe = ffmpeg.with_name('ffprobe' + ffmpeg.suffix)
+        if not settings.get('ffmpeg'):
+            return
         try:
-            result = subprocess.run([str(probe), '-v', 'error', '-protocol_whitelist', 'file,pipe',
-                                     '-show_entries', 'format=duration', '-of', 'csv=p=0', str(self.video)],
-                                    capture_output=True, timeout=10,
-                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            seconds = float(result.stdout)
-            if math.isfinite(seconds) and seconds > 0:
-                self.duration = seconds
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+            probe = _legacy_probe(settings['ffmpeg'], self.video, fingerprint(self.video))
+            if not self.duration or self.media_kind == 'video':
+                self.duration = media_duration(probe) or self.duration
+            if self.audio_stream is None or self.audio_stream_count is None:
+                index, self.audio_stream_count = select_audio(probe)
+                # Recovering a missing count must not change the recorded track.
+                if self.audio_stream is None:
+                    self.audio_stream = index
+                    self.legacy_vocals = single_audio_timeline(probe)
+        except (OSError, ValueError):
             pass
+
+    @property
+    def duration_ms(self):
+        # Match the alignment engine's round(seconds, 3), even on half-ms ties.
+        return round(round(self.duration, 3) * 1000) if self.duration else None
 
     def view(self, settings):
         self.probe_duration(settings)
         return {
             'revision': self.revision, 'title': self.info['title'], 'duration': self.duration,
+            'duration_ms': self.duration_ms, 'multiple_audio': (self.audio_stream_count or 1) > 1,
             'lines': [{'words': s['words'], 'chinese': self.cn[i]['text'] if self.cn else None}
                       for i, s in enumerate(self.segments)],
             'flags': self.local.get('review_flags', []),
@@ -140,12 +196,19 @@ class Review:
     def audio(self, settings, start, end, original=False):
         if not 0 <= start < end or not math.isfinite(end) or end - start > 90:
             raise ValueError('请选择 90 秒以内的试听片段。')
+        self.probe_duration(settings)
         source = self._audio_file(settings, original)
-        result = subprocess.run([
+        command = [
             settings['ffmpeg'], '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
             '-ss', str(start), '-i', str(source), '-t', str(end - start),
-            '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1',
-        ], capture_output=True, timeout=25, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        ]
+        if source == self.video:
+            if self.audio_stream is not None:
+                command += ['-map', f'0:{self.audio_stream}']
+            command += ['-af', self._audio_filter(start)]
+        command += ['-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1']
+        result = subprocess.run(command, capture_output=True, timeout=25,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode or not result.stdout:
             raise ValueError('无法读取此段音频，请检查媒体文件和 FFmpeg。')
         return result.stdout
@@ -188,7 +251,7 @@ class Review:
 
         self.native['output']['word_timestamps'] = [w for s in self.segments for w in s['words']]
         validate_native(self.native)
-        if self.duration and self.segments[-1]['end'] > round(self.duration, 3):
+        if self.duration_ms is not None and round(self.segments[-1]['end'] * 1000) > self.duration_ms:
             raise ValueError('结束时间超出媒体时长。')
         reviewed = payload.get('reviewed', [])
         if not isinstance(reviewed, list) or any(type(n) is not int or not 1 <= n <= len(lines) for n in reviewed):

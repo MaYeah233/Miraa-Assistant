@@ -3,6 +3,7 @@
 Discovery and payload shapes were checked against the user's own Miraa device.
 Only explicitly selected files are exposed; no directory-serving endpoint exists.
 """
+from contextlib import suppress
 from pathlib import Path
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,11 +17,13 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 
 from engine import VERSION
+from engine.media import first_video, media_duration, probe_media
 from subtitle_sync import synchronize_chinese
 
 SERVICE = '_myodrop._tcp.local.'
@@ -85,7 +88,51 @@ def validate_native(data):
 
 def fingerprint(path):
     stat = path.stat()
-    return stat.st_size, stat.st_mtime_ns
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def check_media_digest(path, actual, *expected):
+    # Older results have no digest. Check every one recorded by a newer export.
+    if any(value and str(value).lower() != actual for value in expected):
+        raise ValueError(f'音视频与处理时的文件不一致，请恢复原文件或重新处理：{path.name}')
+
+
+def _complete_jpeg(data):
+    # A previous version could leave a truncated JPEG after an interrupted write.
+    return len(data) > 4 and data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')
+
+
+def _thumbnail(ffmpeg, media, stream_index, duration, dest):
+    """A missing frame or an unwritable cache must not block the transfer."""
+    with suppress(OSError):
+        cached = dest.read_bytes()
+        if _complete_jpeg(cached):
+            return cached
+    try:
+        result = subprocess.run([
+            ffmpeg, '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+            '-ss', str(min(duration / 4, 18)), '-i', str(media),
+            '-map', f'0:{stream_index}', '-frames:v', '1', '-vf', 'scale=480:-2',
+            '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1',
+        ], capture_output=True, timeout=40, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode or not _complete_jpeg(result.stdout):
+        return None
+    # Publish only a closed, complete file. Concurrent transfers can share this
+    # cache, and the current transfer already has the image in memory.
+    temporary = None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(result.stdout)
+        temporary.replace(dest)
+    except OSError:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+    return result.stdout
 
 
 class Material:
@@ -112,6 +159,8 @@ class Material:
                 content_hash.update(block)
                 checksum.update(block)
         self.video_hash = content_hash.hexdigest()
+        check_media_digest(self.video, self.video_hash, entry.get('video_sha256'),
+                           (native.get('local_alignment') or {}).get('audio_sha256'))
         self.checksum = base64.b64encode(checksum.digest()).decode('ascii')
         self.length = self.video.stat().st_size
         self.id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'miraa-pc-drop:' + self.video_hash + ':' +
@@ -126,31 +175,22 @@ class Material:
             synced = destination / f'{safe_name}_{self.id[:8]}_cn.srt'
             synced.write_text(self.cn_text, encoding='utf-8', newline='\n')
             self.sync_report['saved_file'] = str(synced)
-        result = subprocess.run([str(Path(ffmpeg).with_name('ffprobe.exe')), '-v', 'error', '-show_entries',
-            'format=duration:stream=codec_type,width,height', '-of', 'json', str(self.video)],
-            capture_output=True, timeout=40, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode:
-            raise ValueError('无法读取视频信息：' + result.stderr.decode('utf-8', errors='replace')[:300])
-        info = json.loads(result.stdout)
-        duration = float(info['format']['duration'])
-        if not math.isfinite(duration) or duration <= 0:
+        info = probe_media(ffmpeg, self.video)
+        duration = media_duration(info)
+        if duration is None:
             raise ValueError('视频时长无效。')
         if native['output']['word_timestamps'][-1]['end'] > duration + .5:
             raise ValueError('日文逐词时间超出视频长度，请确认配对正确。')
-        video_stream = next((s for s in info.get('streams', []) if s.get('codec_type') == 'video'), {})
+        video_stream = first_video(info)
         self.media_type = 'video' if video_stream else 'audio'
         self.thumbnail = None
+        ratio = None
         if video_stream:
-            cache = Path(cache)
-            cache.mkdir(parents=True, exist_ok=True)
-            thumbnail = cache / (self.video_hash[:24] + '.jpg')
-            if not thumbnail.exists():
-                result = subprocess.run([ffmpeg, '-v', 'error', '-ss', str(min(duration / 4, 18)), '-i', str(self.video),
-                    '-frames:v', '1', '-vf', 'scale=480:-2', '-y', str(thumbnail)],
-                    capture_output=True, timeout=40, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-                if result.returncode:
-                    raise ValueError('无法生成视频封面。')
-            self.thumbnail = thumbnail.read_bytes()
+            if video_stream.get('width') and video_stream.get('height'):
+                ratio = video_stream['width'] / video_stream['height']
+            index = video_stream['index']
+            thumbnail = Path(cache) / f'{self.video_hash[:24]}-{index}.jpg'
+            self.thumbnail = _thumbnail(ffmpeg, self.video, index, duration, thumbnail)
         extension = self.video.suffix.lower() or '.mp4'
         media_path = '/downloads/' + self.id + extension
         main = {'name': '日语逐词', 'type': 'aiTranscribe', 'trackInfoJSON': None, 'srtFile': None,
@@ -164,7 +204,7 @@ class Material:
             'showBothSubtitles': bool(self.chinese), 'useAutoTranslatedSubtitle': False,
             'mainSubtitleChoice': main, 'secondSubtitleChoice': secondary}, 'id': self.id,
             'duration': round(duration * 1000), 'thumbnailPath': '/thumbnails/' + self.id + '.jpg' if self.thumbnail else None,
-            'mediaType': self.media_type, 'ratio': video_stream.get('width', 1) / video_stream.get('height', 1) if video_stream else None,
+            'mediaType': self.media_type, 'ratio': ratio,
             'position': 0, 'limitedDuration': None, 'summary': None, 'youtubeData': None, 'podcastData': None,
             'fileType': 'localInApp', 'subtitlePatchFileDeprecated': None, 'speed': None, 'subtitlePatchFile': None,
             'startTime': 0, 'repeatConfiguration': None, 'userSelectedLanguageFeature': None}

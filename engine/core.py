@@ -107,13 +107,18 @@ def read_subtitle_pair(path, duration=None, lrc_mode='auto', prefer='auto'):
             raise ValueError('未知的 LRC 排列方式。')
         offset = re.search(r'\[offset:([+-]?\d+)\]', text, re.I)
         shift = int(offset[1]) / 1000 if offset else 0
+        timestamp = r'\d+:\d{2}(?::\d{2})?(?:\.\d{1,3})?'
+        time_tag = re.compile(rf'\[({timestamp})\]')
+        word_tag = re.compile(rf'<{timestamp}>')
+        # Brackets are also valid lyric text, including lines such as "[雨]".
+        metadata = re.compile(r'\[(?:(?:ar|ti|al|au|by|length|re|ve):[^\]]*|offset:[+-]?\d+)\]', re.I)
         entries = []
         for line in text.splitlines():
-            times = re.findall(r'\[(\d+:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\]', line)
+            line = metadata.sub('', line)
+            times = time_tag.findall(line)
             if not times:
                 continue
-            body = re.sub(r'\[[^\]]*\]', '', line)
-            body = re.sub(r'<\d+:\d{2}(?::\d{2})?(?:\.\d{1,3})?>', '', body).strip()
+            body = word_tag.sub('', time_tag.sub('', line)).strip()
             if not body:
                 continue
             for stamp in times:
