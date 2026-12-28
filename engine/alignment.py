@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-from engine.media import audio_cache_name, audio_filter, first_video, media_duration, probe_media, select_audio
+from engine.media import (audio_cache_name, audio_filter, fingerprint, first_video,
+                          media_duration, probe_media, select_audio)
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -35,12 +36,22 @@ SONG_CONTEXT_SECONDS = 2
 
 
 @lru_cache(maxsize=32)
-def _audio_info(ffmpeg, media, media_hash):
-    # A repeated job for the same content needs no second probe.
+def _audio_info(ffmpeg, media, media_hash, identity):
+    # A repeated job for the same file and content needs no second probe.
     probe = probe_media(ffmpeg, media)
     index, count = select_audio(probe)
     # For audio-only files use the decoded length, excluding encoder padding.
     return index, count, media_duration(probe) if first_video(probe) else None
+
+
+def _check_source(media, identity):
+    try:
+        current = fingerprint(Path(media))
+    except OSError:
+        current = None
+    if current != identity:
+        _audio_info.cache_clear()
+        raise ValueError('处理期间音视频发生变化，请重新处理。')
 
 
 class AudioTrack:
@@ -159,13 +170,18 @@ class Engine:
         if not audible:
             raise ValueError('音轨基本静音，无法对齐歌词。')
 
-    def audio(self, media, mode, key, job_id):
+    def audio(self, media, mode, key, job_id, identity=None):
         import soundfile as sf
         song = mode == 'song'
         folder = self.cache / key
         folder.mkdir(exist_ok=True)
         self.check()
-        index, count, duration = _audio_info(self.settings['ffmpeg'], media, key)
+        if identity is None:
+            identity = fingerprint(Path(media))
+        else:
+            _check_source(media, identity)
+        index, count, duration = _audio_info(self.settings['ffmpeg'], media, key, identity)
+        _check_source(media, identity)
         output = folder / audio_cache_name(mode, index)
         if output.is_file():
             try:
@@ -199,6 +215,7 @@ class Engine:
                         proc.kill()
             self.check()
             AudioTrack(temporary)
+            _check_source(media, identity)
             temporary.replace(output)
         finally:
             temporary.unlink(missing_ok=True)
@@ -237,13 +254,16 @@ class Engine:
             if result:
                 lower = max(lower, result[-1]['words'][-1]['end'])
             upper = min(duration, cue['end'] + .4)
-            if i+1 < len(cues):
+            if cue.get('lrc_end') == 'media':
+                upper = duration
+            elif i+1 < len(cues):
                 next_start = cues[i+1]['start']
-                if cue['end']-cue['start'] < 1 and next_start-cue['start'] < 12:
+                if (cue.get('lrc_end') != 'marker' and cue['end']-cue['start'] < 1
+                        and next_start-cue['start'] < 12):
                     upper = min(duration, next_start+.15)
                 else:
                     upper = min(upper, next_start+.15)
-            elif cue['end']-cue['start'] < 3:
+            elif cue.get('lrc_end') != 'marker' and cue['end']-cue['start'] < 3:
                 upper = min(duration, max(upper, cue['start']+max(5, len(cue['text'])*.18)))
             if upper <= lower:
                 raise ValueError(f'第 {i+1} 句没有可用的音频范围。')

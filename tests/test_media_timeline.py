@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from engine import alignment
-from engine.media import audio_cache_name, first_video, select_audio
+from engine.media import AUDIO_TIMELINE, audio_cache_name, first_video, select_audio
 from review import Review
 from tests.test_miraa import SampleEngine
 from tests.test_review import make_package, set_media
@@ -71,12 +71,16 @@ class MediaTimelineTests(unittest.TestCase):
                         f'color=size=144x90:d={duration}', *tracks, '-c:v', 'ffv1', '-c:a',
                         'pcm_s16le', str(self.media)], check=True, timeout=15)
 
-    def process(self):
+    def run_job(self):
         sub = self.root / 'both.srt'
         sub.write_text('1\n00:00:04,500 --> 00:00:05,900\n雨です\n下雨了\n', encoding='utf-8')
         job = {'video': str(self.media), 'subtitle': str(sub), 'mode': 'dialogue'}
         row, = workflow.run_jobs([job], self.settings, self.root / 'output', self.engine.cancel_file,
                                  lambda *a, **kw: None, lambda *args: self.engine)
+        return row
+
+    def process(self):
+        row = self.run_job()
         self.assertEqual(row['status'], 'complete', row.get('error'))
         return Review(row['directory'])
 
@@ -113,6 +117,57 @@ class MediaTimelineTests(unittest.TestCase):
             samples = np.frombuffer(review.audio(self.settings, 6.3, 7, original), '<f4')
             self.assertEqual(len(samples), 11200)
             self.assertFalse(samples.any())
+
+    def test_common_timestamp_origin_does_not_add_a_silent_tail(self):
+        import numpy as np
+        for extension, video, audio, delay in (('mkv', 'ffv1', 'pcm_s16le', 0),
+                                                ('mkv', 'ffv1', 'pcm_s16le', 2),
+                                                ('webm', 'libvpx', 'libopus', 0),
+                                                ('mp4', 'mpeg4', 'aac', 0)):
+            with self.subTest(extension=extension, delay=delay):
+                self.media = self.root / f'offset-{delay}.{extension}'
+                subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=6',
+                                '-itsoffset', str(delay), '-f', 'lavfi', '-i', f'sine=frequency=330:d={6-delay}',
+                                '-output_ts_offset', '2', '-c:v', video, '-c:a', audio, str(self.media)],
+                               check=True, timeout=15)
+                review = self.process()
+                self.assertEqual(review.info['audio_timeline'], AUDIO_TIMELINE)
+                self.assertAlmostEqual(review.duration, 6, delta=.04)
+                cache = alignment.AudioTrack(review._audio_file(self.settings, False))
+                self.assertAlmostEqual(len(cache) / 16000, 6, delta=.04)
+                played = self.player_samples(review, 0)
+                self.assertAlmostEqual(len(played) / 16000, 6, delta=.06)
+                for samples in (cache[0:len(cache)], played):
+                    self.assertAlmostEqual(np.argmax(abs(samples) > .02) / 16000, delay, delta=.04)
+
+                if extension == 'mkv' and not delay:
+                    # Previous results recorded 8 s with an explicit audio stream.
+                    legacy = dict(review.info, duration=8)
+                    del legacy['audio_timeline']
+                    workflow.write_json(review.folder / 'material.json', legacy)
+                    cache.path.rename(cache.path.with_name('mix_16k_v2_1.wav'))
+                    reopened = Review(review.folder)
+                    self.assertEqual(reopened.view(self.settings)['duration'], 6)
+                    self.assertEqual(reopened._audio_file(self.settings, False), reopened.video)
+
+    def test_short_packet_gaps_and_small_timestamp_jitter(self):
+        import numpy as np
+        for extension, codec, audio, filters in (
+                ('mkv', 'ffv1', 'pcm_s16le', "aselect='not(between(t,1,1.065))'"),
+                ('mp4', 'mpeg4', 'aac', "aselect='not(between(t,1,1.065)+between(t,2,2.045))'"),
+                ('mkv', 'ffv1', 'pcm_s16le', "asetpts='PTS+0.002*sin(N)/TB'")):
+            with self.subTest(extension=extension, filters=filters):
+                self.media = self.root / f'{filters[:7]}.{extension}'
+                subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=6',
+                                '-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*440*t)*between(t,3,4)':s=48000:d=6",
+                                '-af', 'asetnsamples=n=960,' + filters, '-g', '12', '-c:v', codec, '-c:a', audio,
+                                str(self.media)], check=True, timeout=15)
+                review = self.process()
+                self.assertAlmostEqual(review.duration, 6, delta=.01)
+                for original in (False, True):
+                    samples = np.frombuffer(review.audio(self.settings, 2.5, 5.5, original), '<f4')
+                    self.assertEqual(len(samples), 3 * 16000)
+                    self.assertAlmostEqual(2.5 + np.argmax(abs(samples) > .1) / 16000, 3, delta=.005)
 
     def test_legacy_vocals_are_available_only_for_a_single_unshifted_audio_track(self):
         import numpy as np
@@ -151,7 +206,7 @@ class MediaTimelineTests(unittest.TestCase):
                    '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn')
         cache = self.engine.cache / alignment.digest_file(self.media)
         cache.mkdir()
-        for name in ('mix_16k.wav', audio_cache_name('dialogue', 1)):
+        for name in ('mix_16k.wav', 'mix_16k_v2_2.wav', audio_cache_name('dialogue', 1)):
             sf.write(cache / name, np.zeros(16000), 16000)
         review = self.process()
         self.assertEqual(review.info['audio_stream'], 2)
@@ -162,3 +217,43 @@ class MediaTimelineTests(unittest.TestCase):
                         np.frombuffer(review.audio(self.settings, 0, 1), '<f4'),
                         np.frombuffer(review.audio(self.settings, 0, 1, original=True), '<f4')):
             self.assertEqual(np.argmax(abs(np.fft.rfft(samples[:16000]))), 660)
+
+    def test_changed_source_does_not_publish_bad_audio_for_retry(self):
+        import numpy as np
+        import soundfile as sf
+        self.media = self.root / 'source.wav'
+        original = self.root / '440.wav'
+        changed = self.root / '880.wav'
+        for path, hz in ((original, 440), (changed, 880)):
+            sf.write(path, np.sin(2*np.pi*hz*np.arange(6*16000)/16000), 16000)
+        digest = alignment.digest_file
+        track_type = alignment.AudioTrack
+        cache = self.engine.cache / digest(original)
+        replacement = self.root / 'swap.wav'
+
+        def replace_after_hash(path):
+            result = digest(path)
+            replacement.replace(path)
+            return result
+
+        def replace_before_publish(path, *args):
+            track = track_type(path, *args)
+            replacement.replace(self.media)
+            return track
+
+        for phase in ('after_hash', 'before_publish'):
+            with self.subTest(phase=phase):
+                shutil.copy2(original, self.media)
+                shutil.copy2(changed, replacement)
+                hook = (patch.object(alignment, 'digest_file', replace_after_hash) if phase == 'after_hash'
+                        else patch.object(alignment, 'AudioTrack', replace_before_publish))
+                with hook:
+                    row = self.run_job()
+                self.assertEqual(row['status'], 'failed')
+                self.assertIn('音视频发生变化', row['error'])
+                self.assertEqual(list(cache.glob('*.wav')), [])
+        shutil.copy2(original, self.media)
+        review = self.process()
+        for original_only in (False, True):
+            data = review.audio(self.settings, 0, 1, original_only)
+            self.assertEqual(np.argmax(abs(np.fft.rfft(np.frombuffer(data, '<f4')))), 440)

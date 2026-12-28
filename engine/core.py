@@ -1,7 +1,9 @@
 """Local subtitle parsing, Miraa export, and strict validation (no model imports)."""
+from bisect import bisect_right
 from pathlib import Path
 import copy
 import hashlib
+import html
 import re
 import uuid
 
@@ -63,6 +65,11 @@ def seconds(text):
     return value
 
 
+def clean_srt_text(text):
+    # Decode escaped literal brackets only after removing actual styling tags.
+    return html.unescape(re.sub(r'<[^>]*>', '', text)).strip()
+
+
 def validate_cues(cues, duration=None):
     if not cues:
         raise ValueError('没有读到带时间的字幕。')
@@ -78,8 +85,8 @@ def validate_cues(cues, duration=None):
 def read_subtitle_pair(path, duration=None, lrc_mode='auto', prefer='auto'):
     """Split LRC by line order, never by kana detection or deduplicating text.
 
-    Follows the supplied lrc_to_sbv.py: discard empty lyrics, stable-sort by
-    time, take odd/even entries, end at the next lyric (last lyric + 1 second).
+    Stable-sort by time, take odd/even lyrics, and keep empty time tags
+    as end markers without counting them as part of a bilingual pair.
     Auto mode recognizes paired timestamps; explicit modes verify strict pairs.
     """
     text = read_text(path, prefer=prefer).replace('\r\n', '\n').replace('\r', '\n').strip()
@@ -99,7 +106,7 @@ def read_subtitle_pair(path, duration=None, lrc_mode='auto', prefer='auto'):
             match = timing_re.fullmatch(rows[0]) if rows else None
             if not match:
                 raise ValueError(f'{suffix.upper()[1:]} 字幕含有无法解析的时间条目，请检查序号、时间戳和正文。')
-            body = re.sub(r'<[^>]*>', '', ' '.join(line for line in rows[1:] if line)).strip()
+            body = ' '.join(filter(None, map(clean_srt_text, rows[1:])))
             if body:
                 cues.append({'start': seconds(match[1]), 'end': seconds(match[2]), 'text': body})
     elif suffix == '.lrc':
@@ -112,18 +119,21 @@ def read_subtitle_pair(path, duration=None, lrc_mode='auto', prefer='auto'):
         word_tag = re.compile(rf'<{timestamp}>')
         # Brackets are also valid lyric text, including lines such as "[雨]".
         metadata = re.compile(r'\[(?:(?:ar|ti|al|au|by|length|re|ve):[^\]]*|offset:[+-]?\d+)\]', re.I)
-        entries = []
+        entries, endings = [], []
         for line in text.splitlines():
             line = metadata.sub('', line)
             times = time_tag.findall(line)
             if not times:
                 continue
             body = word_tag.sub('', time_tag.sub('', line)).strip()
-            if not body:
-                continue
             for stamp in times:
-                entries.append((round(max(0, seconds(stamp)+shift), 3), body))
+                start = round(max(0, seconds(stamp)+shift), 3)
+                if body:
+                    entries.append((start, body))
+                else:
+                    endings.append(start)
         entries.sort(key=lambda item: item[0])
+        endings.sort()
         counts = {}
         for start, _ in entries:
             counts[start] = counts.get(start, 0) + 1
@@ -138,17 +148,24 @@ def read_subtitle_pair(path, duration=None, lrc_mode='auto', prefer='auto'):
             if len(entries) % 2 or not counts or not all(count == 2 for count in counts.values()):
                 raise ValueError('双语 LRC 的原文与中文时间戳未两两成对，请检查是否缺行或错行；如果只有日语，请改用“日语 / 中文分开”模式并放到日语字幕栏。')
             primary, secondary = entries[::2], entries[1::2]
-            notes.append('双语 LRC 已去除空歌词、按配对时间戳拆分：奇数行为原文，偶数行为中文。')
+            notes.append('双语 LRC 按配对时间戳拆分，奇数行为原文，偶数行为中文。')
         else:
             primary, secondary = entries, []
             notes.append('LRC 按单语处理，保留全部非空歌词。')
         for source, target in ((primary, cues), (secondary, chinese)):
             for i, (start, body) in enumerate(source):
-                end = source[i+1][0] if i+1 < len(source) else start + 1.0
-                if end <= start:
-                    end = start + 1.0
-                target.append({'start': start, 'end': end, 'text': body})
-        notes.append('LRC 每句结束取该语言下一句开始，最后一句加 1 秒；日文随后按音频做逐词对齐，中文保留这些时间。')
+                next_start = source[i+1][0] if i+1 < len(source) else None
+                marker = bisect_right(endings, start)
+                end = next_start if next_start is not None and next_start > start else start + 1.0
+                cue = {'start': start, 'end': end, 'text': body}
+                if marker < len(endings) and (next_start is None or endings[marker] < next_start):
+                    cue.update(end=endings[marker], lrc_end='marker')
+                elif next_start is None:
+                    # Keep a finite placeholder for the archive SRT. The aligner
+                    # can use the actual remaining media once it has been decoded.
+                    cue.update(end=duration or end, lrc_end='media')
+                target.append(cue)
+        notes.append('LRC 按下一句或空时间标签确定结束时间。末句缺少结束标签时，日语对齐会参考剩余音频。')
         if shift:
             notes.append(f'已应用 LRC offset：{shift:+.3f} 秒。')
     else:
