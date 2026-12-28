@@ -32,7 +32,7 @@ PROGRAM_FILES = (
     'webui.py', 'workflow.py', 'dependency_manager.py', 'drop_protocol.py',
     'file_batch.py', 'library.py', 'process_worker.py', 'review.py',
     'runtime_config.py', 'subtitle_sync.py', 'app_update.py',
-    'engine/__init__.py', 'engine/alignment.py', 'engine/core.py',
+    'engine/__init__.py', 'engine/alignment.py', 'engine/core.py', 'engine/media.py',
     'web/icon.png', 'web/index.html', 'web/review.css', 'web/review.js',
 )
 

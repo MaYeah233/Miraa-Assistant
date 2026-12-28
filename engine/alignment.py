@@ -1,4 +1,5 @@
 """Batch worker. Processes audio locally; writes only new export/cache directories."""
+from functools import lru_cache
 from pathlib import Path
 import hashlib
 import json
@@ -6,6 +7,8 @@ import os
 import subprocess
 import sys
 import tempfile
+
+from engine.media import audio_cache_name, audio_filter, first_video, media_duration, probe_media, select_audio
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -31,15 +34,27 @@ SONG_WINDOW_SECONDS = 30
 SONG_CONTEXT_SECONDS = 2
 
 
+@lru_cache(maxsize=32)
+def _audio_info(ffmpeg, media, media_hash):
+    # A repeated job for the same content needs no second probe.
+    probe = probe_media(ffmpeg, media)
+    index, count = select_audio(probe)
+    # For audio-only files use the decoded length, excluding encoder padding.
+    return index, count, media_duration(probe) if first_video(probe) else None
+
+
 class AudioTrack:
     """Keep the decoded track on disk. Each call reads just one alignment window."""
-    def __init__(self, path):
+    def __init__(self, path, audio_stream=None, audio_stream_count=1, duration=None):
         import soundfile as sf
         info = sf.info(path)
         if info.samplerate != 16000 or info.channels != 1 or not info.frames:
             raise ValueError('没有可用的 16 kHz 单声道音频。')
         self.path = path
         self.frames = info.frames
+        self.audio_stream = audio_stream
+        self.audio_stream_count = audio_stream_count
+        self.duration = duration or self.frames / 16000
 
     def __len__(self):
         return self.frames
@@ -149,10 +164,12 @@ class Engine:
         song = mode == 'song'
         folder = self.cache / key
         folder.mkdir(exist_ok=True)
-        output = folder / ('vocals_16k.wav' if song else 'mix_16k.wav')
+        self.check()
+        index, count, duration = _audio_info(self.settings['ffmpeg'], media, key)
+        output = folder / audio_cache_name(mode, index)
         if output.is_file():
             try:
-                cached = AudioTrack(output)
+                cached = AudioTrack(output, index, count, duration)
             except (ValueError, sf.LibsndfileError):
                 emit('progress', job=job_id, message='音频缓存损坏，正在重新解码')
             else:
@@ -161,7 +178,10 @@ class Engine:
         if song and self.settings.get('portable') and not (self.models / 'torch' / 'hub' / 'checkpoints' / '955717e8-8726e21a.th').is_file():
             raise ValueError('人声分离模型缺失，请在高级设置中安装。')
         cmd = [self.settings['ffmpeg'], '-nostdin', '-v', 'error', '-i', str(media), '-vn',
-               '-ac', '2' if song else '1', '-ar', '44100' if song else '16000', '-f', 'f32le', 'pipe:1']
+               '-map', f'0:{index}', '-af', audio_filter(duration)]
+        if duration:
+            cmd += ['-t', f'{duration:.6f}']
+        cmd += ['-ac', '2' if song else '1', '-ar', '44100' if song else '16000', '-f', 'f32le', 'pipe:1']
         temporary = output.with_suffix('.tmp.wav')
         try:
             with tempfile.TemporaryFile(dir=folder) as errors, subprocess.Popen(
@@ -181,7 +201,21 @@ class Engine:
             temporary.replace(output)
         finally:
             temporary.unlink(missing_ok=True)
-        return AudioTrack(output)
+        return AudioTrack(output, index, count, duration)
+
+    def _align_cue(self, clip, text):
+        options = dict(language='ja', regroup=False, suppress_silence=True,
+                       min_word_dur=.04, verbose=None)
+        if len(clip) <= 30 * 16000:
+            segment = {'start': 0.0, 'end': len(clip) / 16000, 'text': text}
+            return self.whisper.align_words(clip, [segment], normalize_text=False, **options)
+
+        # align_words treats the whole segment as one Whisper window. align
+        # instead advances through 30 s windows, skipping long silent sections
+        # and carrying the unaligned tokens forward. Use token IDs to preserve
+        # the original whitespace (including Japanese full-width spaces).
+        tokens = self.whisper.hf_tokenizer.encode(text, add_special_tokens=False).ids
+        return self.whisper.align(clip, tokens, progress_callback=lambda *_: self.check(), **options)
 
     def align(self, audio, cues, job_id):
         self.check()
@@ -215,18 +249,16 @@ class Engine:
             emit('progress', job=job_id, message=f'逐句对齐 {i+1} / {len(cues)}',
                  done=i, total=len(cues))
             first, last = round(lower * 16000), round(upper * 16000)
-            clip = audio[first:last]
-            aligned = self.whisper.align_words(clip, [{'start': 0.0, 'end': len(clip) / 16000, 'text': cue['text']}],
-                language='ja', normalize_text=False, regroup=False, suppress_silence=True,
-                min_word_dur=.04, verbose=None)
-            rows = aligned.to_dict().get('segments', [])
-            if not rows or not rows[0].get('words'):
+            aligned = self._align_cue(audio[first:last], cue['text'])
+            rows = aligned.to_dict().get('segments', []) if aligned is not None else []
+            aligned_words = [word for row in rows for word in row.get('words') or []]
+            if not aligned_words:
                 raise ValueError(f'第 {i+1} 句未找到有效的词，请检查时间范围。')
             # Only word-level fields are consumed by make_native. Convert numeric
             # scalar types directly instead of serializing the full model result.
             words = []
             offset = first / 16000
-            for word in rows[0]['words']:
+            for word in aligned_words:
                 probability = word.get('probability')
                 words.append({
                     'word': word['word'],

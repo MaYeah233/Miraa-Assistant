@@ -1,0 +1,97 @@
+"""LRC parsing and Whisper window limits, without downloading a model."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from engine import alignment
+from engine.core import make_native, read_subtitle_pair
+
+
+class LyricTests(unittest.TestCase):
+    def parse(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'demo.lrc'
+            path.write_text(text, encoding='utf-8')
+            return read_subtitle_pair(path)
+
+    def test_bilingual_brackets_and_bracket_only_lines(self):
+        jp, cn, _ = self.parse(
+            '[00:00.50][春]が来た\n[00:00.50][春天]到了\n'
+            '[00:02.50][雨]\n[00:02.50][下雨]')
+        self.assertEqual([cue['text'] for cue in jp], ['[春]が来た', '[雨]'])
+        self.assertEqual([cue['text'] for cue in cn], ['[春天]到了', '[下雨]'])
+
+    def test_single_line_multiple_timestamps_offset_and_word_timing(self):
+        jp, cn, _ = self.parse(
+            '[ti:歌]\n[ar:歌手][offset:-250]\n'
+            '[00:01.25][00:04.25]<00:01.25>[春]の<00:01.80>[雨]\n'
+            '[00:06.25][by:編集者]また[君]に')
+        self.assertFalse(cn)
+        self.assertEqual([(cue['start'], cue['text']) for cue in jp],
+                         [(1, '[春]の[雨]'), (4, '[春]の[雨]'), (6, 'また[君]に')])
+
+
+class AlignmentBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = alignment.Engine.__new__(alignment.Engine)
+        self.engine.check = Mock()
+        self.engine.whisper = self.model = Mock()
+        self.model.hf_tokenizer.encode.side_effect = lambda text, **_: Mock(ids=list(map(ord, text)))
+        self.enterContext(patch.object(alignment, 'emit'))
+
+    @staticmethod
+    def result(*parts):
+        rows = [{'words': [{'word': text, 'start': start, 'end': end}]}
+                for text, start, end in parts]
+        return Mock(to_dict=lambda: {'segments': rows})
+
+    def test_interlude_preserves_short_first_lyric_and_next_start(self):
+        def one_window(clip, segments, **options):
+            self.assertLessEqual(len(clip), 30 * 16000)
+            return self.result((segments[0]['text'], .35, 1.5))
+
+        def multi_window(clip, tokens, **options):
+            self.assertGreater(len(clip), 30 * 16000)
+            return self.result((''.join(map(chr, tokens)), .35, 1.5))
+
+        self.model.align_words.side_effect = one_window
+        self.model.align.side_effect = multi_window
+        for gap in (29, 30, 40):
+            with self.subTest(gap=gap):
+                cues = [{'start': .1, 'end': gap+.1, 'text': '今日はいい天気です。'},
+                        {'start': gap+.1, 'end': gap+1.1, 'text': '駅まで歩きましょう。'}]
+                segments = self.engine.align(range((gap+5)*16000), cues, 'test')
+                first, second = make_native(segments, {})['output']['segments']
+                self.assertEqual((first['end'], second['start']), (1.5, gap+.1))
+        self.assertEqual(self.model.align.call_count, 2)
+
+    def test_exact_sample_limit_after_padding(self):
+        self.model.align_words.return_value = self.model.align.return_value = self.result(('水', .35, 1.5))
+        for samples in (480000, 480001):
+            cue = {'start': 1, 'end': .65 + samples / 16000 - .4, 'text': '水'}
+            self.engine.align(range(35*16000), [cue], 'test')
+        self.model.align_words.assert_called_once()
+        self.model.align.assert_called_once()
+        self.assertEqual(len(self.model.align_words.call_args.args[0]), 480000)
+        self.assertEqual(len(self.model.align.call_args.args[0]), 480001)
+
+    def test_long_sentence_keeps_all_words_and_absolute_times(self):
+        text = '今日はいい天気です。　駅まで歩きましょう。'
+        cue = {'start': 12, 'end': 52, 'text': text}
+        self.model.align.return_value = self.result(
+            ('今日はいい天気です。', .35, 15), ('　駅まで歩きましょう。', 31, 40.35))
+        result = self.engine.align(range(60*16000), [cue], 'test')
+        self.model.align_words.assert_not_called()
+        clip, tokens = self.model.align.call_args.args
+        self.assertEqual(len(clip), round(40.75*16000))
+        self.assertEqual(''.join(map(chr, tokens)), text)
+        segment, = make_native(result, {})['output']['segments']
+        self.assertEqual(''.join(w['word'] for w in segment['words']), text)
+        self.assertEqual((segment['start'], segment['end']), (12, 52))
+        self.assertEqual(segment['words'][-1]['start'], 42.65)
+
+    def test_long_sentence_without_matching_words_reports_line_number(self):
+        self.model.align.return_value = None
+        with self.assertRaisesRegex(ValueError, '第 1 句'):
+            self.engine.align(range(40*16000), [{'start': 0, 'end': 40, 'text': '雨'}], 'test')
