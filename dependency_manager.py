@@ -56,6 +56,8 @@ MODULE_TO_PACKAGE = {mod: pkg for mod, _, pkg in (TRANSFER_SPECS + PROCESS_SPECS
 
 _PROBE_LOCK = threading.Lock()
 _PROBE_CACHE = {}
+_DEMUCS_LOCK = threading.Lock()
+_VERIFIED_DEMUCS = None
 
 MIRROR_PROFILES = {
     'auto_cn': {
@@ -493,7 +495,16 @@ def _check_whisper_model(settings):
     }
 
 
-def _check_demucs_model(settings):
+def _verify_demucs(path, cancel_event=None):
+    if path.stat().st_size < DEMUCS_MIN_BYTES:
+        raise ValueError('Demucs 模型文件过小，请重新下载。')
+    digest = _sha256(path, cancel_event)
+    if not digest.startswith(DEMUCS_SHA_PREFIX):
+        raise ValueError(f'Demucs 模型 SHA256 校验失败（{digest[:12]}），请重新下载 {DEMUCS_FILENAME}。')
+
+
+def _check_demucs_model(settings, force_probe=False):
+    global _VERIFIED_DEMUCS
     models_root = Path(settings.get('models') or (BASE / 'models'))
     fp = models_root / 'torch' / 'hub' / 'checkpoints' / DEMUCS_FILENAME
     if not fp.is_file():
@@ -502,12 +513,21 @@ def _check_demucs_model(settings):
         detail = f'缺少歌曲人声分离权重 {DEMUCS_FILENAME}'
         size_mb = 80.2
     else:
-        sz = fp.stat().st_size
-        size_mb = round(sz / (1024 * 1024), 1)
-        if sz < DEMUCS_MIN_BYTES:
+        size_mb = None
+        try:
+            # Ordinary UI polls share one successful check. Repair always re-reads the file.
+            with _DEMUCS_LOCK:
+                stat = fp.stat()
+                size_mb = round(stat.st_size / (1024 * 1024), 1)
+                key = (fp.absolute(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                if force_probe or key != _VERIFIED_DEMUCS:
+                    _VERIFIED_DEMUCS = None
+                    _verify_demucs(fp)
+                    _VERIFIED_DEMUCS = key
+        except (OSError, ValueError) as error:
             ok = False
-            status_text = '模型文件不完整'
-            detail = f'文件过小（{size_mb} MB），请重新下载'
+            status_text = '模型文件校验失败'
+            detail = str(error)
         else:
             ok = True
             status_text = '已就绪'
@@ -533,7 +553,7 @@ def check_all_dependencies(settings, force_probe=False):
     py_tr, py_pr = _check_python_components(settings, force_probe=force_probe)
     ff = _check_ffmpeg(settings)
     wh = _check_whisper_model(settings)
-    dm = _check_demucs_model(settings)
+    dm = _check_demucs_model(settings, force_probe=force_probe)
     components = [py_tr, py_pr, ff, wh, dm]
 
     ready_for_share = py_tr['ok'] and ff['ok']
@@ -684,6 +704,7 @@ def import_local_model(component, source_path, settings):
         with tempfile.TemporaryDirectory(dir=dest_dir) as tmp:
             staged = Path(tmp) / DEMUCS_FILENAME
             shutil.copy2(src, staged)
+            _verify_demucs(staged)
             staged.replace(dest)
         return {'ok': True, 'path': str(dest)}
 
@@ -694,46 +715,21 @@ def _install_ffmpeg_pair(stage_dir, bin_dir):
     """Validate staged FFmpeg binaries and atomically swap them into bin_dir with rollback on failure."""
     test_ffmpeg_pair(stage_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
-    new_files = {}
-    backups = []
-    installed = []
-    try:
+    # The source may be in a system temp directory on a different volume.
+    with tempfile.TemporaryDirectory(dir=bin_dir) as tmp:
+        files = {}
         for name in ('ffmpeg.exe', 'ffprobe.exe'):
-            tmp_target = bin_dir / f'.{name}.installing'
-            tmp_target.unlink(missing_ok=True)
-            new_files[name] = tmp_target
-            shutil.copy2(stage_dir / name, tmp_target)
-        for name in ('ffmpeg.exe', 'ffprobe.exe'):
-            dest = bin_dir / name
-            bak = bin_dir / f'.{name}.bak'
-            bak.unlink(missing_ok=True)
-            if dest.exists():
-                dest.replace(bak)
-                backups.append((dest, bak))
-            new_files[name].replace(dest)
-            installed.append(dest)
-        return test_ffmpeg_pair(bin_dir)
-    except Exception:
-        for dest in installed:
-            try:
-                dest.unlink(missing_ok=True)
-            except OSError:
-                pass
-        for dest, bak in backups:
-            if bak.exists():
-                bak.replace(dest)
-        raise
-    finally:
-        for tmp_target in new_files.values():
-            try:
-                tmp_target.unlink(missing_ok=True)
-            except OSError:
-                pass
-        for _, bak in backups:
-            try:
-                bak.unlink(missing_ok=True)
-            except OSError:
-                pass
+            staged = Path(tmp) / name
+            shutil.copy2(stage_dir / name, staged)
+            files[staged] = bin_dir / name
+
+        info = {}
+
+        def verify():
+            info.update(test_ffmpeg_pair(bin_dir))
+
+        publish_files(files, verify=verify)
+        return info
 
 
 # Limit *inactivity*, not the duration of a large wheel download.
@@ -1070,14 +1066,25 @@ class DependencyInstaller:
         return self.get_state()
 
     def _download_with_mirrors(self, urls, dest_path, min_bytes=0, label='', step_idx=0, total_steps=1,
-                               weight=1.0, base_frac=0.0, expected_sha256=''):
+                               weight=1.0, base_frac=0.0, expected_sha256='', verify=None):
         dest_path = Path(dest_path)
         dest_path.parent.mkdir(parents=True, exist_ok=True)
-        part_path = dest_path.with_name(dest_path.name + '.part')
+        # Keep v0.4.3's partial usable, but give every other URL a separate file.
+        legacy_part = dest_path.with_name(dest_path.name + '.part')
         meta_path = dest_path.with_name(dest_path.name + '.part.meta')
+        try:
+            legacy_url = meta_path.read_text(encoding='utf-8').strip() if legacy_part.is_file() else ''
+        except (OSError, UnicodeError):
+            legacy_url = ''
+        mirrors = []
+        for mirror_label, url in urls:
+            key = hashlib.sha256(url.encode('utf-8')).hexdigest()
+            part_path = legacy_part if url == legacy_url else dest_path.with_name(f'{dest_path.name}.{key}.part')
+            mirrors.append((mirror_label, url, part_path))
+        mirrors.sort(key=lambda entry: not entry[2].is_file())
         last_err = None
 
-        for mirror_label, url in urls:
+        for mirror_label, url, part_path in mirrors:
             if self.cancel_event.is_set():
                 raise RuntimeError('用户已取消下载。')
             with self.lock:
@@ -1085,11 +1092,6 @@ class DependencyInstaller:
                 self.message = f'正在从【{mirror_label}】下载 {label}…'
             self._log(f'正在从{mirror_label}下载 {label or dest_path.name}。')
             try:
-                prev_url = meta_path.read_text(encoding='utf-8').strip() if meta_path.is_file() else ''
-                if part_path.is_file() and prev_url != url:
-                    part_path.unlink(missing_ok=True)
-                meta_path.write_text(url, encoding='utf-8')
-
                 known_total = None
                 restarted = False
                 while True:
@@ -1174,19 +1176,26 @@ class DependencyInstaller:
                 if total and actual_size != total:
                     raise ValueError(f'下载总长度不一致（{actual_size}/{total} 字节）')
                 if min_bytes and actual_size < min_bytes:
-                    raise ValueError(f'下载文件过小（{actual_size} 字节），换用下一个源重试')
-                if expected_sha256:
-                    self._stage(f'正在校验 {label} 的 SHA256…')
-                    actual_sha = _sha256(part_path, self.cancel_event)
-                    if actual_sha != expected_sha256.lower():
+                    if total:  # A response of unknown length might still be resumable.
                         part_path.unlink(missing_ok=True)
-                        meta_path.unlink(missing_ok=True)
-                        raise ValueError(f'下载文件 SHA256 校验失败（{actual_sha[:12]}）')
+                    raise ValueError(f'下载文件过小（{actual_size} 字节），换用下一个源重试')
+                if expected_sha256 or verify:
+                    self._stage(f'正在校验 {label} 的 SHA256…')
+                    try:
+                        if expected_sha256:
+                            actual_sha = _sha256(part_path, self.cancel_event)
+                            if actual_sha != expected_sha256.lower():
+                                raise ValueError(f'下载文件 SHA256 校验失败（{actual_sha[:12]}）')
+                        if verify:
+                            verify(part_path, self.cancel_event)
+                    except ValueError:
+                        part_path.unlink(missing_ok=True)
+                        raise
 
                 if self.cancel_event.is_set():
                     raise RuntimeError('用户已取消下载。')
-                meta_path.unlink(missing_ok=True)
                 part_path.replace(dest_path)
+                self._clear_download_parts(dest_path)
                 self._stage(f'{label or dest_path.name} 下载完成。')
                 return dest_path
             except Exception as err:
@@ -1196,6 +1205,16 @@ class DependencyInstaller:
                     raise
                 continue
         raise RuntimeError(f'{label} 所有下载源均失败：{last_err}')
+
+    def _clear_download_parts(self, dest_path):
+        # A different profile may have left large partials from other mirrors.
+        pattern = re.compile(re.escape(dest_path.name) + r'\.(?:part(?:\.meta)?|[a-f0-9]{64}\.part)')
+        try:
+            for path in dest_path.parent.iterdir():
+                if pattern.fullmatch(path.name):
+                    path.unlink(missing_ok=True)
+        except OSError as error:
+            self._log(f'清理下载临时文件失败：{error}')
 
     def _install_one(self, comp, profile, settings, force=False, step_idx=0, total_steps=1):
         models_root = Path(settings.get('models') or (BASE / 'models'))
@@ -1223,17 +1242,13 @@ class DependencyInstaller:
 
         if comp == 'demucs_model':
             dest = models_root / 'torch' / 'hub' / 'checkpoints' / DEMUCS_FILENAME
-            if dest.is_file() and dest.stat().st_size >= DEMUCS_MIN_BYTES and not force:
+            if not force and _check_demucs_model(settings, force_probe=True)['ok']:
                 self._log('Demucs 模型已完整，跳过下载。')
                 return
             staged = dest.with_suffix('.installing')
             self._download_with_mirrors(profile['demucs'], staged, min_bytes=DEMUCS_MIN_BYTES,
-                                        label='HTDemucs 人声分离模型', step_idx=step_idx, total_steps=total_steps)
-            self._stage('正在校验 Demucs 模型的 SHA256…')
-            sha = _sha256(staged, self.cancel_event)
-            if not sha.startswith(DEMUCS_SHA_PREFIX):
-                staged.unlink(missing_ok=True)
-                raise RuntimeError(f'Demucs 模型 SHA256 校验失败（{sha[:12]}），已删除本次下载。')
+                                        label='HTDemucs 人声分离模型', step_idx=step_idx, total_steps=total_steps,
+                                        verify=_verify_demucs)
             if self.cancel_event.is_set():
                 raise RuntimeError('用户已取消下载。')
             staged.replace(dest)
