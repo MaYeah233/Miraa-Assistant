@@ -119,7 +119,7 @@ class MediaTimelineTests(unittest.TestCase):
             review = Review(folder)
             self.assertEqual(review.view(self.settings)['multiple_audio'], source == dual)
             playback = Review(folder, audio_only=True)
-            self.assertEqual(playback.vocals_file(self.settings), cache if source == audio else None)
+            self.assertEqual(playback.vocals_file(self.settings), cache.resolve() if source == audio else None)
             if source == dual:
                 self.assertEqual(playback.audio_stream, 1)
                 samples = np.frombuffer(playback.audio(self.settings, 0, 1), '<f4')

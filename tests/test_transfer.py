@@ -68,7 +68,7 @@ class Transfers(unittest.TestCase):
             Review(self.folder, audio_only=True)
             digest.assert_called_once()
         with patch('drop_protocol.probe_media', return_value={'format': {'duration': 6}}):
-            self.assertEqual(self.prepare().video, other)
+            self.assertTrue(self.prepare().video.samefile(other))
 
     def test_shared_subtitles_in_one_report_have_independent_selection_ids(self):
         root = self.root / 'legacy'
