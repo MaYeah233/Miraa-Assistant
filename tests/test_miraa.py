@@ -261,12 +261,33 @@ class QueueUI(unittest.TestCase):
         self.assertIsNone(item.cn_text)
         self.assertFalse(item.metadata['setting']['showBothSubtitles'])
 
+    def test_manual_chinese_sync_resets_after_add_and_group_drop(self):
+        self.open_manual()
+        page = self.page
+        sync = page.locator('#manSyncCn')
+        sync.uncheck()
+        page.locator('#manAddBtn').click()
+        page.wait_for_function("state.manual.length === 1 && !document.getElementById('manAddBtn').disabled")
+        self.assertTrue(sync.is_checked())
+
+        page.locator('#manualList .list-item').click()
+        self.assertFalse(sync.is_checked())
+        self.manual_drop('B', 'wav', 'json', 'srt')
+        self.assertTrue(sync.is_checked())
+        page.locator('#manAddBtn').click()
+        page.wait_for_function('state.manual.length === 2')
+        first, second = workflow.read_json(webui.BASE / 'advanced_queue.json')
+        self.assertFalse(first['sync_chinese'])
+        self.assertTrue(second['chinese'].endswith('B.srt'))
+        self.assertTrue(second['sync_chinese'])
+
     def test_manual_failed_group_preserves_draft_and_single_drop_updates_only_one_field(self):
         self.open_manual()
         page = self.page
         page.locator('#manAddBtn').click()
         page.locator('#manualList .list-item').click()
         page.locator('#manTitle').fill('A 尚未保存的修改')
+        page.locator('#manSyncCn').uncheck()
         before = page.evaluate('manualPayload()')
         page.route("**/api/upload-stream?name=B.json",
                    lambda route: route.fulfill(status=400, json={"error": "模拟中断"}))

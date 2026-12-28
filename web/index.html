@@ -2302,6 +2302,7 @@ function setManualBusy(busy) {
 function clearManualDraft(next = state) {
   selectedManualIdx = -1;
   for (const id of ['manVideo', 'manJapanese', 'manChinese', 'manTitle']) $(id).value = '';
+  $('manSyncCn').checked = $('manSyncCn').defaultChecked;
   renderState(next);
 }
 
