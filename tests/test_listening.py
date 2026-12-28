@@ -147,6 +147,11 @@ class ListeningUI(unittest.TestCase):
                        check=True, timeout=12)
         set_media(self.folder, video, audio_stream=2 if dual else 1, audio_stream_count=2 if dual else 1)
         self.controller.settings['ffmpeg'] = shutil.which('ffmpeg')
+        # The media path participates in the library ID. Wait for the new item
+        # before opening it, including after a previous player's async refresh.
+        self.controller.refresh_library()
+        self.page.wait_for_function('name => !state.scanning && state.library_items.some(i => i.entry.video.endsWith(name))',
+                                    arg=name)
         self.item.click()
         player = self.panel.locator('video')
         player.wait_for()
