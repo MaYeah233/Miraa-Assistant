@@ -357,6 +357,43 @@ class QueueUI(unittest.TestCase):
         page.wait_for_function('state.library_items.length === 1 && !state.scanning')
         self.assertFalse(ctrl.checked)
 
+    def test_manual_share_rechecks_queue_after_dependency_diagnosis(self):
+        ctrl, page = self.controller, self.page
+        with patch.object(webui, 'network_addresses', return_value=[('test', '127.0.0.1')]):
+            ctrl.refresh_network()
+        self.open_manual()
+        page.locator('#manAddBtn').click()
+        page.wait_for_function('state.manual.length === 1 && state.settings.address')
+        page.locator('#optDeviceName').fill('旧窗口')
+        ctrl._apply_settings(dict(device_name='新窗口', mode='dialogue', copy_video=False))
+        original = dict(ctrl.settings)
+        saved = (webui.BASE / 'settings.json').read_bytes()
+        entered, resume = threading.Event(), threading.Event()
+
+        def diagnose(action, settings):
+            settings.update(ffmpeg='detected', python='detected')
+            entered.set()
+            resume.wait(10)
+
+        with patch.object(webui, 'diagnose_for_action', side_effect=diagnose), \
+             patch.object(webui, 'DropServer') as server, page.expect_response('**/api/share/start') as response:
+            try:
+                page.locator('#manualSendBtn').click()
+                self.assertTrue(entered.wait(3))
+                # Another window must still be able to edit the queue during a slow probe.
+                self.assertTrue(ctrl.lock.acquire(timeout=1))
+                try:
+                    ctrl.update_manual(dict(action='remove', indices=[0], manual_revision=ctrl.manual_revision))
+                finally:
+                    ctrl.lock.release()
+            finally:
+                resume.set()
+        self.assertEqual(response.value.status, 400)
+        self.assertIn('手动列表已变更', response.value.json()['error'])
+        self.assertEqual(ctrl.settings, original)
+        self.assertEqual((webui.BASE / 'settings.json').read_bytes(), saved)
+        server.assert_not_called()
+
     def test_manual_double_remove_and_edits_from_another_page(self):
         self.open_manual()
         page = self.page

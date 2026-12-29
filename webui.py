@@ -684,35 +684,53 @@ class WebController:
         state['warnings'] = failures
         return state
 
-    def start_sharing(self, payload):
-        if 'settings' in payload and isinstance(payload['settings'], dict):
-            self._apply_settings(payload['settings'], persist=True)
+    def _share_entries(self, payload):
+        """Validate the displayed queue while holding the controller lock."""
+        if self.server or self.sharing_preparing:
+            raise ValueError('请先停止当前投送，再更换列表。')
+        if payload.get('source') == 'manual':
+            self._check_manual(payload.get('manual_revision'))
+            entries = self.manual
         else:
-            self._apply_settings({}, persist=True)
-        self.last_dep_error = None
-        diagnose_for_action('share', self.settings)
+            self._check_library(payload.get('library_revision'))
+            if payload.get('checked') != sorted(self.checked):
+                raise ValueError('勾选的素材已变更，请确认后重新投送。')
+            entries = [item['entry'] for item in self.library_items if item['id'] in self.checked and item['ready']]
+        if not entries:
+            raise ValueError('请先勾选素材，或在高级页面添加手动列表。')
+        return entries
 
-        source = payload.get('source', 'library')
+    def start_sharing(self, payload):
+        requested = payload['settings'] if isinstance(payload.get('settings'), dict) else {}
         with self.lock:
-            if self.server or self.sharing_preparing:
-                raise ValueError('请先停止当前投送，再更换列表。')
-            if source == 'manual':
-                self._check_manual(payload.get('manual_revision'))
-                entries = [dict(item) for item in self.manual]
-            else:
-                self._check_library(payload.get('library_revision'))
-                if payload.get('checked') != sorted(self.checked):
-                    raise ValueError('勾选的素材已变更，请确认后重新投送。')
-                entries = [dict(item['entry']) for item in self.library_items if item['id'] in self.checked and item['ready']]
-            if not entries:
-                raise ValueError('请先勾选素材，或在高级页面添加手动列表。')
-            address = self.selected_address
+            self._share_entries(payload)
+            initial = dict(self.settings)
+            initial_address = self.selected_address
+            revision = self.share_revision
+
+        # Probing may take seconds and writes the detected FFmpeg/Python paths.
+        # Keep those writes private until the selection has been checked again.
+        detected = dict(initial)
+        diagnose_for_action('share', detected)
+
+        with self.lock:
+            entries = [dict(item) for item in self._share_entries(payload)]
+            # Parallel startup checks may already have resolved the same paths.
+            if (revision != self.share_revision or self.settings not in (initial, detected)
+                    or initial_address != self.selected_address):
+                raise ValueError('投送设置或任务已变更，请确认后重新投送。')
+            address = str(requested.get('address', self.selected_address)).strip()
             if not address:
                 raise ValueError('没有可用网络，请连接 Wi-Fi 并在“高级”中刷新网络。')
-            name = (self.settings.get('device_name') or 'Miraa助手').strip() or 'Miraa助手'
+            name = str(requested.get('device_name', self.settings.get('device_name') or '')).strip() or 'Miraa助手'
             if len(name.encode('utf-8')) > 36:
                 raise ValueError('设备名称请不超过 12 个汉字。')
 
+            self._apply_settings(requested)
+            for key in ('ffmpeg', 'python'):
+                if key in detected:
+                    self.settings[key] = detected[key]
+            self.last_dep_error = None
             self.transfer_log = BASE / 'logs' / (now().strftime('transfer_%Y%m%d_%H%M%S_%f') + '.jsonl')
             self.share_revision += 1
             self.sharing_preparing = True
@@ -769,7 +787,7 @@ class WebController:
             except Exception as error:
                 if server:
                     server.stop()
-                dep_err = classify_runtime_error(error, self.settings, mode=None)
+                dep_err = classify_runtime_error(error, detected, mode=None)
                 with self.lock:
                     self.sharing_preparing = False
                     self.server = None

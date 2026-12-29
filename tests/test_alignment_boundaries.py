@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from engine import alignment
-from engine.core import make_native, read_subtitle_pair
+from engine.core import clean_srt_text, make_native, read_subtitle_pair
+from review import Review
 from tests.test_miraa import SampleEngine
 import workflow
 
@@ -75,6 +76,38 @@ class LyricTests(unittest.TestCase):
             native = workflow.read_json(folder / '日语逐词.json')
             self.assertEqual(native['output']['segments'][0]['text'], '<東京>に行く & &lt;')
             self.assertIn('去<东京> & &lt;', (folder / '中文.srt').read_text(encoding='utf-8'))
+
+    def test_literal_brackets_survive_reprocessing_exported_subtitles(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / 'sample.wav'
+        source.touch()
+        subtitle = root / 'both.srt'
+        subtitle.write_text(
+            '1\n00:00:01,000 --> 00:00:03,000\n'
+            '<FONT face="Yu Gothic" color="#af0"><i>&lt;東京&gt;</i></FONT>へ行く &amp; &#60;Tokyo&#62;\n'
+            '<B>去&lt;东京&gt;</B> &amp; &#x3C;Tokyo&#x3E;\n', encoding='utf-8')
+        job = {'video': str(source), 'subtitle': str(subtitle)}
+        jp, cn = '<東京>へ行く & <Tokyo>', '去<东京> & <Tokyo>'
+        for run in (1, 2):
+            with self.subTest(run=run):
+                row, = workflow.run_jobs([job], {}, root / 'out', root / 'cancel', lambda *a, **kw: None, SampleEngine)
+                self.assertEqual(row['status'], 'complete', row.get('error'))
+                folder = Path(row['directory'])
+                review = Review(folder)
+                self.assertEqual(review.segments[0]['text'], jp)
+                line, = review.view({})['lines']
+                self.assertEqual(''.join(word['word'] for word in line['words']), jp)
+                self.assertEqual(line['chinese'], cn)
+                for name, expected in (('日语.srt', jp), ('中文.srt', cn)):
+                    self.assertEqual((folder / name).read_text(encoding='utf-8').splitlines()[2], expected)
+                job = {'video': str(source), 'layout': 'separate',
+                       'japanese': str(folder / '日语.srt'), 'chinese': str(folder / '中文.srt')}
+
+    def test_style_names_do_not_match_prefixes_or_comparisons(self):
+        text = '<b站> <iPhone> <font-family> 2 < 3 > 1 <雨>'
+        self.assertEqual(clean_srt_text(text), text)
+        self.assertEqual(clean_srt_text('<u>雨</u>と<S>雪</s> <font color=red>花</font>'), '雨と雪 花')
+        self.assertEqual(clean_srt_text('&lt;b&gt;見出し&lt;/b&gt;'), '<b>見出し</b>')
 
 
 class AlignmentBoundaryTests(unittest.TestCase):

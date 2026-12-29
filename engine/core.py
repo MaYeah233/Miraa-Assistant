@@ -65,9 +65,16 @@ def seconds(text):
     return value
 
 
+# Exported SRT files contain plain text, so <東京> and comparisons must survive
+# another import. Only strip recognized tags, with optional style attributes.
+_SRT_STYLE_TAG = re.compile(
+    r'</?(?:b|i|u|s|strike|strong|em|sub|sup|br|font|span|ruby|rt|rp)'
+    r'(?:\s+[\w:.-]+\s*=[^<>]*|\s*)/?>', re.IGNORECASE | re.ASCII)
+
+
 def clean_srt_text(text):
-    # Decode escaped literal brackets only after removing actual styling tags.
-    return html.unescape(re.sub(r'<[^>]*>', '', text)).strip()
+    # Decode entities once, after removing tags present in the input.
+    return html.unescape(_SRT_STYLE_TAG.sub('', text)).strip()
 
 
 def validate_cues(cues, duration=None):

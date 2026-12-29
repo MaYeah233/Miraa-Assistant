@@ -30,7 +30,7 @@ class Transfers(unittest.TestCase):
         self.assertFalse(errors)
         return Material(items[0]['entry'], ffmpeg, self.cache)
 
-    def test_only_the_displayed_selection_or_manual_revision_can_be_shared(self):
+    def transfer_controller(self):
         self.enterContext(patch.object(webui, 'BASE', self.root))
         self.enterContext(patch.object(webui, 'load_settings', return_value={'ffmpeg': 'ffmpeg'}))
         for name in ('sync_active_ffmpeg', 'save_settings', 'diagnose_for_action'):
@@ -39,8 +39,72 @@ class Transfers(unittest.TestCase):
         # Run scan/start/stop synchronously without opening a network listener.
         self.enterContext(patch('webui.threading.Thread', side_effect=lambda target, daemon: Mock(start=target)))
         self.enterContext(patch('webui.DropServer'))
-        material = self.enterContext(patch('webui.Material'))
-        ctrl = webui.WebController()
+        self.material = self.enterContext(patch('webui.Material'))
+        return webui.WebController()
+
+    def test_rejected_share_does_not_apply_settings(self):
+        ctrl = self.transfer_controller()
+        snapshot = ctrl.refresh_library(str(self.folder))
+        rev = snapshot['library_revision']
+        checked = ctrl.update_checked('all', None, rev)['checked']
+        ctrl.update_manual(dict(action='add', entry=snapshot['library_items'][0]['entry']))
+        original = dict(ctrl.settings)
+        address = ctrl.selected_address, ctrl.address_user_chosen
+        valid = dict(source='library', library_revision=rev, checked=checked)
+        stale = dict(device_name='旧设备', copy_video=False, mode='dialogue', address='127.0.0.2')
+        for message, request, settings in [
+            ('列表已变更', dict(source='manual', manual_revision=0), stale),
+            ('目录已切换', dict(valid, library_revision=rev - 1), stale),
+            ('勾选的素材', dict(valid, checked=[]), stale),
+            ('没有可用网络', valid, dict(stale, address='')),
+            ('设备名称', valid, dict(stale, device_name='长' * 13)),
+        ]:
+            with self.subTest(message=message), patch.object(webui, 'write_json') as write:
+                with self.assertRaisesRegex(ValueError, message):
+                    ctrl.start_sharing(dict(request, settings=settings))
+                webui.save_settings.assert_not_called()
+                write.assert_not_called()
+                self.assertEqual(ctrl.settings, original)
+                self.assertEqual((ctrl.selected_address, ctrl.address_user_chosen), address)
+                self.assertEqual(ctrl.share_revision, 0)
+        self.material.assert_not_called()
+
+    def test_failed_share_diagnosis_discards_all_pending_settings(self):
+        ctrl = self.transfer_controller()
+        rev = ctrl.refresh_library(str(self.folder))['library_revision']
+        checked = ctrl.update_checked('all', None, rev)['checked']
+        original = dict(ctrl.settings)
+
+        def fail(action, settings):
+            settings.update(ffmpeg='detected')
+            raise webui.DependencyError('python_transfer', '缺少依赖', '投送运行库缺失')
+
+        webui.diagnose_for_action.side_effect = fail
+        with self.assertRaisesRegex(webui.DependencyError, '投送运行库缺失'):
+            ctrl.start_sharing(dict(library_revision=rev, checked=checked, settings={'device_name': '旧设备'}))
+        self.assertEqual(ctrl.settings, original)
+        webui.save_settings.assert_not_called()
+        self.material.assert_not_called()
+
+    def test_share_does_not_overwrite_settings_changed_during_diagnosis(self):
+        ctrl = self.transfer_controller()
+        rev = ctrl.refresh_library(str(self.folder))['library_revision']
+        checked = ctrl.update_checked('all', None, rev)['checked']
+        latest = dict(ctrl.settings, device_name='新设备')
+
+        def change_settings(action, settings):
+            ctrl._apply_settings({'device_name': '新设备'})
+            settings.update(ffmpeg='detected')
+
+        webui.diagnose_for_action.side_effect = change_settings
+        with self.assertRaisesRegex(ValueError, '设置或任务已变更'):
+            ctrl.start_sharing(dict(library_revision=rev, checked=checked, settings={'device_name': '旧设备'}))
+        self.assertEqual(ctrl.settings, latest)
+        webui.save_settings.assert_called_once_with(latest)
+        self.material.assert_not_called()
+
+    def test_only_the_displayed_selection_or_manual_revision_can_be_shared(self):
+        ctrl = self.transfer_controller()
 
         def post(path, **payload):
             return ctrl.handle_api('POST', '/api/' + path, {}, payload)[1]
@@ -51,10 +115,15 @@ class Transfers(unittest.TestCase):
         entry = selected['library_items'][0]['entry']
         with self.assertRaisesRegex(ValueError, '勾选'):
             post('share/start', source='library', library_revision=revision, checked=[])
-        material.assert_not_called()
-        first = post('share/start', source='library', library_revision=revision, checked=selected['checked'])
+        self.material.assert_not_called()
+        webui.diagnose_for_action.side_effect = lambda action, settings: settings.update(ffmpeg='detected')
+        first = post('share/start', source='library', library_revision=revision, checked=selected['checked'],
+                     settings={'device_name': '新设备', 'mode': 'dialogue'})
         self.assertTrue(first['sharing'])
-        self.assertEqual(material.call_args.args[0], entry)
+        self.assertEqual(self.material.call_args.args[:2], (entry, 'detected'))
+        self.assertEqual(first['share_name'], '新设备')
+        self.assertEqual(first['settings']['mode'], 'dialogue')
+        webui.save_settings.assert_called_once_with(ctrl.settings)
         post('share/stop', share_revision=first['share_revision'])
 
         queue = post('manual/update', action='add', entry=entry)
@@ -64,7 +133,7 @@ class Transfers(unittest.TestCase):
             post('share/start', source='manual', manual_revision=old)
         second = post('share/start', source='manual', manual_revision=queue['manual_revision'])
         self.assertTrue(second['sharing'])
-        self.assertEqual(material.call_args.args[0]['title'], '新标题')
+        self.assertEqual(self.material.call_args.args[0]['title'], '新标题')
         with self.assertRaisesRegex(ValueError, '刷新页面'):
             post('share/stop')
         with self.assertRaisesRegex(ValueError, '任务已变更'):

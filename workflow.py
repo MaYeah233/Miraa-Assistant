@@ -136,7 +136,7 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
             if getattr(audio, 'audio_stream', None) is not None:
                 track = {'audio_stream': audio.audio_stream, 'audio_stream_count': audio.audio_stream_count,
                          'audio_timeline': AUDIO_TIMELINE}
-            # The archive SRT contains decoded text. Parsing it again strips literal <...>.
+            # Keep LRC end markers and avoid decoding SRT entities a second time.
             validate_cues(jp, duration)
             original_text = [cue['text'] for cue in jp]
             segments = engine.align(audio, jp, job_id)
