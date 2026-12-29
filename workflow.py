@@ -1,7 +1,6 @@
 """Input preparation and portable per-video output packages. No Hive is needed."""
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-import html
 import json
 import re
 import shutil
@@ -9,7 +8,9 @@ import traceback
 import uuid
 
 from engine import VERSION
-from engine.core import read_text, read_subtitle_pair, validate_cues, write_cues_srt, make_native, write_srt
+from engine.core import (clean_srt_text, make_native, read_subtitle_pair, read_text,
+                         validate_cues, write_cues_srt, write_srt)
+from engine.media import AUDIO_TIMELINE, fingerprint
 from subtitle_sync import parse_srt, synchronize_chinese
 
 BASE = Path(__file__).resolve().parent
@@ -30,10 +31,6 @@ def write_json(path, data):
     temporary.replace(path)
 
 
-def clean_line(text):
-    return html.unescape(re.sub(r'<[^>]*>', '', text)).strip()
-
-
 def single_track(path, prefer='auto'):
     if Path(path).suffix.lower() not in ('.srt', '.lrc'):
         raise ValueError('请选择 LRC 或 SRT 字幕。')
@@ -47,7 +44,7 @@ def bilingual_tracks(path):
     if Path(path).suffix.lower() != '.srt':
         raise ValueError('双语字幕请选择 LRC 或 SRT。')
     entries = parse_srt(read_text(path, prefer='auto'), label='双语 SRT 字幕')
-    rows = [list(filter(None, map(clean_line, cue['text'].splitlines()))) for cue in entries]
+    rows = [list(filter(None, map(clean_srt_text, cue['text'].splitlines()))) for cue in entries]
     jp, cn = [], []
     def cue(original, text):
         return {'start': original['start'] / 1000, 'end': original['end'] / 1000, 'text': text}
@@ -122,8 +119,9 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
         try:
             emit('started', job=job_id, message=f'准备第 {index}/{len(jobs)} 项：{row["title"]}', output=str(folder))
             jp, cn = input_tracks(job)
-            source_paths = [Path(job['video'])] + [Path(job[k]) for k in ('subtitle', 'japanese', 'chinese') if job.get(k)]
-            source_stats = {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for p in source_paths}
+            media = Path(job['video'])
+            source_paths = [media] + [Path(job[k]) for k in ('subtitle', 'japanese', 'chinese') if job.get(k)]
+            source_stats = {p: fingerprint(p) for p in source_paths}
             primary = folder / '日语_原始.srt'
             write_cues_srt(jp, primary)
             if cn: write_cues_srt(cn, folder / '中文_原始.srt')
@@ -132,11 +130,12 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
             engine.check()
             media_hash = digest_file(job['video'])
             mode = job.get('mode') or settings.get('mode', 'song')
-            audio = engine.audio(job['video'], mode, media_hash, job_id)
+            audio = engine.audio(job['video'], mode, media_hash, job_id, source_stats[media])
             duration = getattr(audio, 'duration', len(audio) / 16000)
             track = {}
             if getattr(audio, 'audio_stream', None) is not None:
-                track = {'audio_stream': audio.audio_stream, 'audio_stream_count': audio.audio_stream_count}
+                track = {'audio_stream': audio.audio_stream, 'audio_stream_count': audio.audio_stream_count,
+                         'audio_timeline': AUDIO_TIMELINE}
             # The archive SRT contains decoded text. Parsing it again strips literal <...>.
             validate_cues(jp, duration)
             original_text = [cue['text'] for cue in jp]
@@ -153,7 +152,7 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
                 corrected, _ = synchronize_chinese((folder / '中文_原始.srt').read_text(encoding='utf-8'), native['output']['segments'])
                 (folder / '中文.srt').write_text(corrected, encoding='utf-8', newline='\n')
             engine.check()
-            video = Path(job['video']).resolve()
+            video = media.resolve()
             upload_cache_root = (BASE / 'cache' / 'webui_inputs').resolve()
             is_temp_upload = video.is_relative_to(upload_cache_root)
             if settings.get('copy_video', True) or is_temp_upload:
@@ -164,9 +163,8 @@ def run_jobs(jobs, settings, output_root, cancel_file, emit, engine_factory=None
                 video_entry = target.name
             else:
                 video_entry = str(video)
-            for name, stat in source_stats.items():
-                p = Path(name)
-                if not p.is_file() or (p.stat().st_size, p.stat().st_mtime_ns) != stat:
+            for p, stat in source_stats.items():
+                if not p.is_file() or fingerprint(p) != stat:
                     raise ValueError('处理期间原文件发生变化，请重新处理。')
             row.update(status='complete', video=video_entry, japanese='日语逐词.json',
                        chinese='中文.srt' if cn else '', sync_chinese=True, lines=len(jp),

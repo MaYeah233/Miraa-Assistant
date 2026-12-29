@@ -69,6 +69,7 @@ class WebController:
     def __init__(self, on_shutdown=None, update_result=None):
         self.on_shutdown = on_shutdown
         self.lock = threading.RLock()
+        self.state_sequence = 0
         self.dialog_lock = threading.Lock()
         self.log_lock = threading.Lock()
         self.media_tickets = OrderedDict()
@@ -83,6 +84,7 @@ class WebController:
         self.manual = read_json(adv_path) if adv_path.exists() else []
         if not isinstance(self.manual, list):
             self.manual = []
+        self.manual_revision = 0
 
         self.jobs = []
         self.processing = False
@@ -98,8 +100,11 @@ class WebController:
         self.checked = set()
         self.scanning = False
         self.scan_generation = 0
+        self.library_revision = 0
+        self.library_pending = True
 
         self.server = None
+        self.share_revision = 0
         self.sharing_preparing = False
         self.share_cancel = threading.Event()
         self.share_status = '尚未投送'
@@ -279,9 +284,12 @@ class WebController:
 
     def get_state(self):
         with self.lock:
+            # Background polls and user actions can arrive at the browser out of order.
+            self.state_sequence += 1
             return {
                 'version': VERSION,
                 'pid': os.getpid(),
+                'sequence': self.state_sequence,
                 'update': dict(self.update),
                 'settings': {
                     'device_name': self.settings.get('device_name', 'Miraa助手'),
@@ -297,15 +305,19 @@ class WebController:
                 'status': self.status,
                 'output_root': str(self.output),
                 'library_root': self.library_root,
+                'library_revision': self.library_revision,
+                'library_pending': self.library_pending,
                 'library_items': self.library_items,
                 'library_errors': self.library_errors,
                 'scanning': self.scanning,
                 'checked': sorted(self.checked),
                 'sharing': self.server is not None,
+                'share_revision': self.share_revision,
                 'sharing_preparing': self.sharing_preparing,
                 'share_status': self.share_status,
                 'share_name': self.share_name,
                 'manual': [dict(item) for item in self.manual],
+                'manual_revision': self.manual_revision,
                 'logs': list(self.logs),
                 'initialized': bool(self.settings.get('initialized', False)) and (BASE / 'settings.json').is_file(),
                 'installer': self.installer.get_state(),
@@ -542,8 +554,15 @@ class WebController:
                 cleaned = clean_path_str(root)
                 if not cleaned:
                     cleaned = str(self.output)
-                self.library_root = cleaned
-                self.checked.clear()
+                if cleaned != self.library_root:
+                    # Invalidate the old directory atomically. Ordinary background
+                    # refreshes of the same directory keep the current selection.
+                    self.library_root = cleaned
+                    self.library_revision += 1
+                    self.library_pending = True
+                    self.library_items = []
+                    self.library_errors = []
+                    self.checked.clear()
             target_root = self.library_root
             self.scan_generation += 1
             generation = self.scan_generation
@@ -562,14 +581,22 @@ class WebController:
                     return
                 self.library_items = items
                 self.library_errors = errors
+                self.library_pending = False
                 ready_ids = {item['id'] for item in items if item['ready']}
                 self.checked.intersection_update(ready_ids)
 
         threading.Thread(target=work, daemon=True).start()
         return self.get_state()
 
-    def update_checked(self, action, item_id=None):
+    def _check_library(self, revision):
+        if self.library_pending:
+            raise ValueError('正在扫描新目录，请稍候。')
+        if type(revision) is not int or revision != self.library_revision:
+            raise ValueError('素材目录已切换，请确认当前目录后重试。')
+
+    def update_checked(self, action, item_id, revision):
         with self.lock:
+            self._check_library(revision)
             ready_ids = {item['id'] for item in self.library_items if item['ready']}
             if action == 'all':
                 self.checked = set(ready_ids)
@@ -607,46 +634,53 @@ class WebController:
         entry['title'] = entry['title'] or Path(entry['video']).name
         return entry
 
+    def _check_manual(self, revision):
+        if type(revision) is not int or revision != self.manual_revision:
+            raise ValueError('手动列表已变更，请重新选择要操作的素材。')
+
     def update_manual(self, payload):
         action = payload.get('action')
         failures = []
-        if action == 'add':
+        if action in ('add', 'update'):
             entry = self._validate_manual_entry(payload.get('entry') or {})
-            with self.lock:
-                if entry not in self.manual:
-                    self.manual.append(entry)
-                write_json(BASE / 'advanced_queue.json', self.manual)
-        elif action == 'update':
-            index = int(payload.get('index', -1))
-            entry = self._validate_manual_entry(payload.get('entry') or {})
-            with self.lock:
-                if not 0 <= index < len(self.manual):
+        with self.lock:
+            # Indices are valid only within the snapshot the user edited. Persist
+            # the replacement before publishing its revision to other windows.
+            updated = list(self.manual)
+            if action in ('update', 'remove'):
+                self._check_manual(payload.get('manual_revision'))
+            if action == 'add':
+                if entry not in updated:
+                    updated.append(entry)
+            elif action == 'update':
+                index = int(payload.get('index', -1))
+                if not 0 <= index < len(updated):
                     raise ValueError('请先选择要更新的手动条目。')
-                self.manual[index] = entry
-                write_json(BASE / 'advanced_queue.json', self.manual)
-        elif action == 'remove':
-            indices = sorted({int(i) for i in (payload.get('indices') or [])}, reverse=True)
-            with self.lock:
+                updated[index] = entry
+            elif action == 'remove':
+                indices = sorted({int(i) for i in (payload.get('indices') or [])}, reverse=True)
                 for idx in indices:
-                    if 0 <= idx < len(self.manual):
-                        self.manual.pop(idx)
-                write_json(BASE / 'advanced_queue.json', self.manual)
-        elif action == 'import_reports':
-            paths = [clean_path_str(p) for p in (payload.get('paths') or []) if clean_path_str(p)]
-            with self.lock:
+                    if not 0 <= idx < len(updated):
+                        raise ValueError('请先选择要移除的手动条目。')
+                    updated.pop(idx)
+            elif action == 'import_reports':
+                paths = [clean_path_str(p) for p in (payload.get('paths') or []) if clean_path_str(p)]
                 for path in paths:
                     try:
                         for item in report_items(path):
-                            if item['ready'] and item['entry'] not in self.manual:
-                                self.manual.append(item['entry'])
+                            if item['ready'] and item['entry'] not in updated:
+                                updated.append(item['entry'])
                             elif not item['ready']:
                                 failures.append(f"{item['entry']['title']}：{item['status']}")
                     except Exception as error:
                         failures.append(str(error))
-                write_json(BASE / 'advanced_queue.json', self.manual)
-        else:
-            raise ValueError('未知的手动列表操作。')
-        state = self.get_state()
+            else:
+                raise ValueError('未知的手动列表操作。')
+            if updated != self.manual:
+                write_json(BASE / 'advanced_queue.json', updated)
+                self.manual = updated
+                self.manual_revision += 1
+            state = self.get_state()
         state['warnings'] = failures
         return state
 
@@ -663,8 +697,12 @@ class WebController:
             if self.server or self.sharing_preparing:
                 raise ValueError('请先停止当前投送，再更换列表。')
             if source == 'manual':
+                self._check_manual(payload.get('manual_revision'))
                 entries = [dict(item) for item in self.manual]
             else:
+                self._check_library(payload.get('library_revision'))
+                if payload.get('checked') != sorted(self.checked):
+                    raise ValueError('勾选的素材已变更，请确认后重新投送。')
                 entries = [dict(item['entry']) for item in self.library_items if item['id'] in self.checked and item['ready']]
             if not entries:
                 raise ValueError('请先勾选素材，或在高级页面添加手动列表。')
@@ -676,6 +714,7 @@ class WebController:
                 raise ValueError('设备名称请不超过 12 个汉字。')
 
             self.transfer_log = BASE / 'logs' / (now().strftime('transfer_%Y%m%d_%H%M%S_%f') + '.jsonl')
+            self.share_revision += 1
             self.sharing_preparing = True
             self.share_cancel.clear()
             self.share_status = '正在检查文件并准备投送…'
@@ -715,8 +754,7 @@ class WebController:
                 stop_immediately = False
                 with self.lock:
                     if self.share_cancel.is_set() or self.closing:
-                        self.sharing_preparing = False
-                        self.share_status = '已停止投送。'
+                        self.share_status = '正在停止投送…'
                         stop_immediately = True
                     else:
                         self.sharing_preparing = False
@@ -724,6 +762,9 @@ class WebController:
                         self.share_status = f'投送中。手机打开“＋ → Miraa 投送 → {server.name}”，选择素材下载。'
                 if stop_immediately:
                     server.stop()
+                    with self.lock:
+                        self.sharing_preparing = False
+                        self.share_status = '已停止投送。'
                     return
             except Exception as error:
                 if server:
@@ -746,9 +787,11 @@ class WebController:
         threading.Thread(target=work, daemon=True).start()
         return self.get_state()
 
-    def stop_sharing(self):
-        self.share_cancel.set()
+    def stop_sharing(self, revision=None):
         with self.lock:
+            if revision is not None and revision != self.share_revision:
+                raise ValueError('投送任务已变更，请确认当前任务后再停止。')
+            self.share_cancel.set()
             server = self.server
             self.server = None
             if not server:
@@ -993,7 +1036,7 @@ class WebController:
         if method == 'POST' and path == '/api/library/refresh':
             return 200, self.refresh_library()
         if method == 'POST' and path == '/api/library/check':
-            return 200, self.update_checked(payload.get('action'), payload.get('id'))
+            return 200, self.update_checked(payload.get('action'), payload.get('id'), payload.get('library_revision'))
         if method == 'POST' and path == '/api/open-folder':
             return 200, self.open_folder(payload.get('path'))
         if method == 'POST' and path == '/api/network/refresh':
@@ -1008,7 +1051,10 @@ class WebController:
         if method == 'POST' and path == '/api/share/start':
             return 200, self.start_sharing(payload)
         if method == 'POST' and path == '/api/share/stop':
-            return 200, self.stop_sharing()
+            revision = payload.get('share_revision')
+            if type(revision) is not int:
+                raise ValueError('请刷新页面后再停止投送。')
+            return 200, self.stop_sharing(revision)
         if method == 'POST' and path == '/api/dialog/file':
             return 200, self.open_dialog('file', payload.get('filter', 'all'))
         if method == 'POST' and path == '/api/dialog/files':

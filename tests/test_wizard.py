@@ -90,6 +90,13 @@ class WizardUI(unittest.TestCase):
         self.modal.wait_for(state='hidden')
         self.assertFalse(self.page.locator('.layout').evaluate('e => e.inert'))
 
+    def test_partial_model_reports_small_repairs_in_kb_in_both_lists(self):
+        model = next(c for c in self.status['components'] if c['id'] == 'whisper_model')
+        model['size_mb'] = 0.002
+        self.open_wizard()
+        self.assertIn('约 2 KB', self.page.locator('#wizPending').inner_text())
+        self.assertIn('约 2 KB', self.page.locator('#depList').text_content())
+
     def test_ready_on_open_does_not_offer_unnecessary_install(self):
         self.ready()
         self.open_wizard()

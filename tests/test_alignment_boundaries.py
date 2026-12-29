@@ -6,14 +6,30 @@ from unittest.mock import Mock, patch
 
 from engine import alignment
 from engine.core import make_native, read_subtitle_pair
+from tests.test_miraa import SampleEngine
+import workflow
 
 
 class LyricTests(unittest.TestCase):
-    def parse(self, text):
+    def parse(self, text, duration=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'demo.lrc'
             path.write_text(text, encoding='utf-8')
-            return read_subtitle_pair(path)
+            return read_subtitle_pair(path, duration=duration)
+
+    def test_open_lyric_at_or_past_media_end_reports_out_of_range(self):
+        for text in ('[00:02.00]雨', '[00:02.00]雨\n[00:02.00]下雨'):
+            for duration in (2, 1.999):
+                with self.subTest(text=text, duration=duration):
+                    with self.assertRaisesRegex(ValueError, '字幕开始时间超出视频长度'):
+                        self.parse(text, duration)
+
+    def test_open_bilingual_lyric_uses_only_a_known_later_media_end(self):
+        for duration, end in ((None, 3), (0, 3), (2.25, 2.25)):
+            with self.subTest(duration=duration):
+                jp, cn, _ = self.parse('[00:02.00]雨\n[00:02.00]下雨', duration)
+                for track in (jp, cn):
+                    self.assertEqual((track[0]['end'], track[0]['lrc_end']), (end, 'media'))
 
     def test_bilingual_brackets_and_bracket_only_lines(self):
         jp, cn, _ = self.parse(
@@ -30,6 +46,35 @@ class LyricTests(unittest.TestCase):
         self.assertFalse(cn)
         self.assertEqual([(cue['start'], cue['text']) for cue in jp],
                          [(1, '[春]の[雨]'), (4, '[春]の[雨]'), (6, 'また[君]に')])
+
+    def test_blank_time_markers_close_both_tracks_without_becoming_lyrics(self):
+        jp, cn, _ = self.parse(
+            '[offset:+250]\n[00:00.10]水\n[00:00.10]水\n[00:01.00]\n'
+            '[00:03.00]雨\n[00:03.00]下雨\n[00:09.00]\n[00:09.00]')
+        for track in (jp, cn):
+            self.assertEqual([(cue['start'], cue['end']) for cue in track], [(.35, 1.25), (3.25, 9.25)])
+
+    def test_srt_import_modes_strip_styles_then_decode_entities_once(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / 'sample.wav'
+        source.touch()
+        jp = '<i>&lt;東京&gt;</i>に行く &amp; &amp;lt;'
+        cn = '<b>去&lt;东京&gt;</b> &amp; &amp;lt;'
+        files = {}
+        for name, text in (('japanese', jp), ('chinese', cn), ('both', jp + '\n' + cn)):
+            path = root / f'{name}.srt'
+            path.write_text('1\n00:00:01,000 --> 00:00:02,000\n' + text, encoding='utf-8')
+            files[name] = str(path)
+        jobs = [{'video': str(source), 'subtitle': files['both']},
+                {'video': str(source), 'layout': 'separate', 'japanese': files['japanese'], 'chinese': files['chinese']}]
+        rows = workflow.run_jobs(jobs, {}, root / 'out', root / 'cancel', lambda *a, **kw: None, SampleEngine)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['status'], 'complete', row.get('error'))
+            folder = Path(row['directory'])
+            native = workflow.read_json(folder / '日语逐词.json')
+            self.assertEqual(native['output']['segments'][0]['text'], '<東京>に行く & &lt;')
+            self.assertIn('去<东京> & &lt;', (folder / '中文.srt').read_text(encoding='utf-8'))
 
 
 class AlignmentBoundaryTests(unittest.TestCase):
@@ -75,6 +120,21 @@ class AlignmentBoundaryTests(unittest.TestCase):
         self.model.align.assert_called_once()
         self.assertEqual(len(self.model.align_words.call_args.args[0]), 480000)
         self.assertEqual(len(self.model.align.call_args.args[0]), 480001)
+
+    def test_final_lyric_uses_end_marker_or_remaining_audio(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.model.align_words.return_value = self.result(('駅まで歩きましょう。', .3, 1.0))
+        for name, body, seconds in (
+                ('ended.lrc', '[00:00.10]駅まで歩きましょう。\n[00:09.00]', 9.4),
+                ('same.srt', '1\n00:00:00,100 --> 00:00:09,000\n駅まで歩きましょう。', 9.4),
+                ('short.lrc', '[00:00.10]駅まで歩きましょう。\n[00:01.00]', 1.4),
+                ('open.lrc', '[00:00.10]駅まで歩きましょう。', 10)):
+            with self.subTest(name=name):
+                path = root / name
+                path.write_text(body, encoding='utf-8')
+                cues = read_subtitle_pair(path)[0]
+                self.engine.align(range(10 * 16000), cues, 'test')
+                self.assertEqual(len(self.model.align_words.call_args.args[0]), round(16000 * seconds))
 
     def test_long_sentence_keeps_all_words_and_absolute_times(self):
         text = '今日はいい天気です。　駅まで歩きましょう。'

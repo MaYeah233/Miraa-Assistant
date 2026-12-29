@@ -23,7 +23,7 @@ import time
 import uuid
 
 from engine import VERSION
-from engine.media import first_video, media_duration, probe_media
+from engine.media import fingerprint, first_video, media_duration, probe_media
 from subtitle_sync import synchronize_chinese
 
 SERVICE = '_myodrop._tcp.local.'
@@ -84,11 +84,6 @@ def validate_native(data):
         flat.extend(words)
     if output.get('word_timestamps') != flat:
         raise ValueError('逐词 JSON 的两份词时间记录不一致。')
-
-
-def fingerprint(path):
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def check_media_digest(path, actual, *expected):

@@ -7,9 +7,9 @@ import re
 import subprocess
 import tempfile
 
-from drop_protocol import check_media_digest, fingerprint, validate_native
+from drop_protocol import check_media_digest, validate_native
 from engine.core import write_srt
-from engine.media import (audio_cache_name, audio_filter, media_duration, probe_media,
+from engine.media import (AUDIO_TIMELINE, audio_cache_name, audio_filter, fingerprint, media_duration, probe_media,
                           select_audio, single_audio_timeline)
 from file_batch import publish_files
 from subtitle_sync import parse_srt, synchronize_cues
@@ -40,6 +40,18 @@ def _media_digest(path, identity):
 def _legacy_probe(ffmpeg, path, identity):
     # Repeated waveform and seek requests for old packages share this probe.
     return probe_media(ffmpeg, path)
+
+
+def _aac_padding_ms(probe, index):
+    # An older export used decoded length including the final AAC frame.
+    stream = next((s for s in probe.get('streams', []) if s.get('index') == index), {})
+    if stream.get('codec_name') != 'aac':
+        return 0
+    try:
+        rate = int(stream.get('sample_rate', 0))
+    except (ValueError, TypeError):
+        return 0
+    return math.ceil(1024 * 1000 / rate) if rate >= 8000 else 0
 
 
 def _revision(folder, names):
@@ -75,6 +87,10 @@ class Review:
             raise ValueError('不支持此音视频格式。')
         self.media_kind = MEDIA_TYPES[self.video.suffix.lower()].split('/')[0]
         self.duration = self.info.get('duration')
+        self._recheck_duration = (self.video.suffix.lower() in ('.mkv', '.webm')
+                                  and self.info.get('audio_timeline') != AUDIO_TIMELINE)
+        self.legacy_end_ms = None
+        self._stored_end_ms = None
         self.audio_stream = self.info.get('audio_stream')
         count = self.info.get('audio_stream_count', 1)
         self.audio_stream_count = count if type(count) is int and count > 0 else None
@@ -94,6 +110,7 @@ class Review:
             check_media_digest(self.video, _media_digest(self.video, fingerprint(self.video)), expected, original)
         if audio_only:
             return
+        self._stored_end_ms = round(self.segments[-1]['end'] * 1000)
         self.cn = None
         if self.info.get('chinese'):
             self.cn = parse_srt((self.folder / CN).read_text(encoding='utf-8-sig'))
@@ -158,13 +175,14 @@ class Review:
     def probe_duration(self, settings):
         # Old video results counted only decoded samples and may omit a delayed intro.
         simple_audio = self.media_kind == 'audio' and self.video.suffix.lower() != '.m4a'
-        if self.duration and self.audio_stream_count and (
+        if not self._recheck_duration and self.duration and self.audio_stream_count and (
                 self.audio_stream is not None or (simple_audio and self.local.get('mode') != 'song')):
             return
         if not settings.get('ffmpeg'):
             return
         try:
             probe = _legacy_probe(settings['ffmpeg'], self.video, fingerprint(self.video))
+            self._recheck_duration = False
             if not self.duration or self.media_kind == 'video':
                 self.duration = media_duration(probe) or self.duration
             if self.audio_stream is None or self.audio_stream_count is None:
@@ -173,6 +191,10 @@ class Review:
                 if self.audio_stream is None:
                     self.audio_stream = index
                     self.legacy_vocals = single_audio_timeline(probe)
+                    if self.media_kind == 'video' and self._stored_end_ms and self.duration_ms:
+                        overrun = self._stored_end_ms - self.duration_ms
+                        if 0 < overrun <= _aac_padding_ms(probe, index):
+                            self.legacy_end_ms = self._stored_end_ms
         except (OSError, ValueError):
             pass
 
@@ -185,7 +207,8 @@ class Review:
         self.probe_duration(settings)
         return {
             'revision': self.revision, 'title': self.info['title'], 'duration': self.duration,
-            'duration_ms': self.duration_ms, 'multiple_audio': (self.audio_stream_count or 1) > 1,
+            'duration_ms': self.duration_ms, 'legacy_end_ms': self.legacy_end_ms,
+            'multiple_audio': (self.audio_stream_count or 1) > 1,
             'lines': [{'words': s['words'], 'chinese': self.cn[i]['text'] if self.cn else None}
                       for i, s in enumerate(self.segments)],
             'flags': self.local.get('review_flags', []),
@@ -251,8 +274,13 @@ class Review:
 
         self.native['output']['word_timestamps'] = [w for s in self.segments for w in s['words']]
         validate_native(self.native)
-        if self.duration_ms is not None and round(self.segments[-1]['end'] * 1000) > self.duration_ms:
-            raise ValueError('结束时间超出媒体时长。')
+        last_word = self.segments[-1]['words'][-1]
+        end_ms = round(last_word['end'] * 1000)
+        if self.duration_ms is not None and end_ms > self.duration_ms:
+            # Preserve only the exact legacy tail. Requiring its start to be
+            # in range also keeps every preceding word inside the media.
+            if end_ms != self.legacy_end_ms or round(last_word['start'] * 1000) >= self.duration_ms:
+                raise ValueError('结束时间超出媒体时长。')
         reviewed = payload.get('reviewed', [])
         if not isinstance(reviewed, list) or any(type(n) is not int or not 1 <= n <= len(lines) for n in reviewed):
             raise ValueError('已校对的句子编号无效。')
@@ -285,4 +313,6 @@ class Review:
             replacements.update({stage / n: self.folder / n for n in self.names if (stage / n).exists()})
             publish_files(replacements)
         self.revision = _revision(self.folder, self.names)
-        return {'revision': self.revision}
+        if end_ms != self.legacy_end_ms:
+            self.legacy_end_ms = None
+        return {'revision': self.revision, 'legacy_end_ms': self.legacy_end_ms}
