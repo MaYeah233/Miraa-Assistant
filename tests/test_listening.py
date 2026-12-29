@@ -141,6 +141,8 @@ class ListeningUI(unittest.TestCase):
         self.assertIn('お水でした', (self.folder / '日语.srt').read_text(encoding='utf-8'))
 
     def test_undo_discards_invalid_field_before_previous_translation(self):
+        # At this width the invalid-time message can wrap and move the footer.
+        self.page.set_viewport_size({'width': 1152, 'height': 720})
         self.open_player()
         self.panel.locator('#rvEditToggle').click()
         self.panel.locator('#rvChinese').fill('第一句已修正')
@@ -150,12 +152,24 @@ class ListeningUI(unittest.TestCase):
         undo = self.panel.locator('#rvUndo')
         undo.click()
         self.assertEqual(end.input_value(), '4.900')
+        self.assertNotIn('起止时间', self.panel.locator('#rvStatus').inner_text())
         self.assertEqual(self.rows.nth(1).get_attribute('aria-current'), 'true')
         self.assertIn('第一句已修正', self.rows.first.inner_text())
         self.assertTrue(self.panel.locator('#rvSave').is_enabled())
         undo.click()
         self.assertEqual(self.panel.locator('#rvChinese').input_value(), '是水')
         self.assertTrue(self.panel.locator('#rvSave').is_disabled())
+
+    def test_single_click_saves_translation_that_wraps_in_the_editor(self):
+        self.page.set_viewport_size({'width': 1152, 'height': 950})
+        self.open_player()
+        self.panel.locator('#rvEditToggle').click()
+        translation = '下雨的时候，记得带上雨伞。' * 6
+        self.panel.locator('#rvChinese').fill(translation)
+        with self.page.expect_response('**/api/review/save') as response:
+            self.panel.locator('#rvSave').click()
+        self.assertTrue(response.value.ok, response.value.text())
+        self.assertIn(translation, (self.folder / '中文.srt').read_text(encoding='utf-8'))
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要 FFmpeg 和 ffprobe')
     def test_stop_sharing_and_save_without_losing_edits_or_stopping_another_session(self):

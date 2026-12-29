@@ -474,6 +474,12 @@ const reviewEditor = (() => {
     el('NextFlag').title = count + ' 句待校对';
   }
 
+  // Applying a field on blur can move the pressed button before mouseup
+  // when a word, translation or error wraps. These buttons apply on click.
+  function deferFieldBlur(event) {
+    if (event.button === 0) event.preventDefault();
+  }
+
   function renderControls() {
     const row = line();
     el('Position').textContent = '第 ' + (index + 1) + ' / ' + doc.lines.length + ' 句';
@@ -486,9 +492,7 @@ const reviewEditor = (() => {
     if (buttons.childElementCount !== row.words.length) {
       buttons.replaceChildren(...row.words.map((_, i) => {
         const btn = document.createElement('button');
-        // Defer blur until click: a longer correction can move this target
-        // out from under the pointer even when its DOM node survives.
-        btn.onmousedown = event => { if (event.button === 0) event.preventDefault(); };
+        btn.onmousedown = deferFieldBlur;
         btn.onclick = () => {
           if (!apply()) return;
           btn.focus({preventScroll:true});
@@ -772,6 +776,7 @@ const reviewEditor = (() => {
       window.scrollTo(0, 0);
     }
   };
+  el('Undo').onmousedown = el('Save').onmousedown = deferFieldBlur;
   el('Undo').onclick = () => {
     // Invalid fields have not entered the undo stack. Discard just those
     // fields first, leaving the previous valid edit available for undo.

@@ -339,13 +339,20 @@ class WhisperFiles(unittest.TestCase):
     def test_old_unmarked_weights_require_complete_whisper_records(self):
         model = self.target / 'model.bin'
         good = tiny_whisper()
+
+        def check(data):
+            # Match the installer's replacement. Rapid in-place writes of equal
+            # length can share the same Windows timestamps and hit the cache.
+            staged = self.root / 'model.bin'
+            staged.write_bytes(data)
+            staged.replace(model)
+            return deps._check_whisper_model(self.settings)['ok']
+
         with patch.object(deps, 'WHISPER_FILES', [('model.bin', 10)]):
             for data in (bytes(len(good)), good[:-8], good + b'junk', good.replace(b'encoder', b'decoder'),
                          tiny_whisper(revision=65535), tiny_whisper(elements=4), tiny_whisper(dtype=9)):
-                model.write_bytes(data)
-                self.assertFalse(deps._check_whisper_model(self.settings)['ok'])
-            model.write_bytes(good)
-            self.assertTrue(deps._check_whisper_model(self.settings)['ok'])
+                self.assertFalse(check(data))
+            self.assertTrue(check(good))
             (self.target / deps.WHISPER_RECEIPT).write_text('null', encoding='utf-8')
             self.assertFalse(deps._check_whisper_model(self.settings)['ok'])
 
