@@ -161,9 +161,9 @@ def read_subtitle_pair(path, duration=None, lrc_mode='auto', prefer='auto'):
                 if marker < len(endings) and (next_start is None or endings[marker] < next_start):
                     cue.update(end=endings[marker], lrc_end='marker')
                 elif next_start is None:
-                    # Keep a finite placeholder for the archive SRT. The aligner
-                    # can use the actual remaining media once it has been decoded.
-                    cue.update(end=duration or end, lrc_end='media')
+                    # Keep the archive placeholder until a later end is known.
+                    # This lets validate_cues report an out-of-range start.
+                    cue.update(end=duration if duration and duration > start else end, lrc_end='media')
                 target.append(cue)
         notes.append('LRC 按下一句或空时间标签确定结束时间。末句缺少结束标签时，日语对齐会参考剩余音频。')
         if shift:

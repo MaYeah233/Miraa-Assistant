@@ -1,4 +1,5 @@
 """No network or large model files required."""
+import errno
 import hashlib
 from http.client import IncompleteRead
 import io
@@ -6,6 +7,7 @@ import json
 from pathlib import Path
 import shutil
 import struct
+from subprocess import TimeoutExpired
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -405,6 +407,109 @@ class WhisperFiles(unittest.TestCase):
             deps.import_local_model('whisper_model', self.root, self.settings)
         self.assertEqual(old.read_bytes(), tiny_whisper())
 
+    def test_online_receipt_replace_failure_rolls_back_and_cleans_temporary_file(self):
+        old = tiny_whisper()
+        new = old.replace(b'12', b'34')
+        self.enterContext(patch.object(deps, 'WHISPER_FILES', [('model.bin', 10)]))
+        (self.root / 'model.bin').write_bytes(old)
+        deps.import_local_model('whisper_model', self.root, self.settings)
+        receipt = self.target / deps.WHISPER_RECEIPT
+        original = receipt.read_bytes()
+        replace = Path.replace
+        attempted = []
+
+        def block_receipt(path, target):
+            if target == receipt:
+                attempted.append(path)
+                raise PermissionError('receipt in use')
+            return replace(path, target)
+
+        with patch.dict(deps.WHISPER_DOWNLOAD_SHA256, {'model.bin': hashlib.sha256(new).hexdigest()}), \
+             patch('urllib.request.urlopen', return_value=full_response(new)), \
+             patch.object(Path, 'replace', block_receipt), self.assertRaisesRegex(PermissionError, 'receipt in use'):
+            self.installer._install_one('whisper_model', self.profile, self.settings, force=True)
+        self.assertEqual(len(attempted), 1)
+        self.assertFalse(attempted[0].exists())
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertEqual((self.target / 'model.bin').read_bytes(), old)
+
+    def moved_model(self):
+        self.enterContext(patch.object(deps, 'WHISPER_FILES', [('model.bin', 10)]))
+        source = self.root / 'model.bin'
+        source.write_bytes(tiny_whisper())
+        deps.import_local_model('whisper_model', self.root, self.settings)
+        model = self.target / 'model.bin'
+        # Replace with a byte-identical copy carrying a different file identity.
+        shutil.copy2(model, source)
+        source.replace(model)
+        return model, self.target / deps.WHISPER_RECEIPT
+
+    def test_moved_weights_refresh_identity_only_once_across_restarts(self):
+        model, receipt = self.moved_model()
+        original = json.loads(receipt.read_text(encoding='utf-8'))
+        identity = list(deps._model_identity(model.stat()))
+        self.assertNotEqual(original['identity'], identity)
+        with patch.object(deps, '_sha256', wraps=deps._sha256) as sha:
+            self.assertTrue(deps._check_whisper_model(self.settings)['ok'])
+            self.assertEqual(json.loads(receipt.read_text(encoding='utf-8')), dict(original, identity=identity))
+            with patch.object(deps, '_WHISPER_CHECK', None):
+                self.assertTrue(deps._check_whisper_model(self.settings)['ok'])
+                sha.assert_called_once()
+                self.assertTrue(deps._check_whisper_model(self.settings, force_probe=True)['ok'])
+                self.assertEqual(sha.call_count, 2)
+
+    def test_read_only_receipt_does_not_disable_verified_moved_weights(self):
+        _, receipt = self.moved_model()
+        original = receipt.read_bytes()
+        with patch.object(Path, 'replace', side_effect=PermissionError('read-only')) as replace, \
+             patch.object(deps, '_sha256', wraps=deps._sha256) as sha:
+            for _ in range(2):
+                self.assertTrue(deps._check_whisper_model(self.settings)['ok'])
+            sha.assert_called_once()
+            replace.assert_called_once()
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertEqual(list(self.target.glob('*.tmp')), [])
+
+    def test_check_uses_the_weights_present_after_waiting_for_install(self):
+        model, receipt = self.moved_model()
+        replacement = self.root / 'replacement'
+        shutil.copy2(model, replacement)
+        # Finish a concurrent replacement just as the check acquires the lock.
+        with patch.object(deps, '_WHISPER_LOCK') as lock:
+            lock.__enter__.side_effect = lambda: replacement.replace(model)
+            self.assertTrue(deps._check_whisper_model(self.settings)['ok'])
+        self.assertEqual(json.loads(receipt.read_bytes())['identity'], list(deps._model_identity(model.stat())))
+
+    def test_replacement_during_hash_never_refreshes_receipt(self):
+        model, receipt = self.moved_model()
+        original = receipt.read_bytes()
+        digest = deps._sha256
+
+        def replace_after_hash(path):
+            value = digest(path)
+            other = self.root / 'other'
+            other.write_bytes(tiny_whisper().replace(b'12', b'34'))
+            other.replace(model)
+            return value
+
+        with patch.object(deps, '_sha256', side_effect=replace_after_hash):
+            self.assertFalse(deps._check_whisper_model(self.settings)['ok'])
+        self.assertFalse(deps._check_whisper_model(self.settings)['ok'])
+        self.assertEqual(receipt.read_bytes(), original)
+
+    def test_concurrent_receipt_change_is_not_overwritten_after_hashing(self):
+        _, receipt = self.moved_model()
+        digest = deps._sha256
+
+        def change_receipt(path):
+            value = digest(path)
+            receipt.write_text('{"source": "replaced"}', encoding='utf-8')
+            return value
+
+        with patch.object(deps, '_sha256', side_effect=change_receipt):
+            self.assertFalse(deps._check_whisper_model(self.settings)['ok'])
+        self.assertEqual(json.loads(receipt.read_text(encoding='utf-8')), {'source': 'replaced'})
+
     def test_size_is_download_estimate_when_incomplete_and_disk_size_when_ready(self):
         sizes = deps.WHISPER_DOWNLOAD_BYTES
         for absent in (set(sizes), {'model.bin'}, {'config.json'}, {'tokenizer.json', 'vocabulary.txt'}, set()):
@@ -557,12 +662,12 @@ class FFmpegInstall(unittest.TestCase):
         self.profile = {'ffmpeg': [('a', 'https://example.invalid/a'), ('b', 'https://example.invalid/b')]}
 
     @staticmethod
-    def archive(include_probe=True):
+    def archive(include_probe=True, content=b'new'):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w') as zf:
-            zf.writestr('bin/ffmpeg.exe', b'new')
+            zf.writestr('bin/ffmpeg.exe', content)
             if include_probe:
-                zf.writestr('bin/ffprobe.exe', b'new')
+                zf.writestr('bin/ffprobe.exe', content)
             zf.writestr('readme.txt', b'unused')
         return buf.getvalue()
 
@@ -580,6 +685,34 @@ class FFmpegInstall(unittest.TestCase):
                                  [url for _, url in self.profile['ffmpeg']])
                 for name in ('ffmpeg.exe', 'ffprobe.exe'):
                     self.assertEqual((self.bin / name).read_bytes(), b'new')
+
+    def test_unlaunchable_ffmpeg_or_ffprobe_retries_next_mirror(self):
+        bad, good = self.archive(content=b'bad'), self.archive()
+        for tool in ('ffmpeg.exe', 'ffprobe.exe'):
+            errors = [OSError(errno.ENOEXEC, 'Exec format error'), TimeoutExpired(tool, 6)]
+            for code in (193, 216):
+                error = OSError(f'WinError {code}')
+                error.winerror = code  # Also exercise Windows errors on Linux.
+                errors.append(error)
+
+            for error in errors:
+                def run(cmd, *, timeout, executable=tool, failure=error):
+                    path = Path(cmd[0])
+                    if path.name == executable and path.read_bytes() == b'bad':
+                        raise failure
+                    return Mock(returncode=0, stdout='FFmpeg available')
+
+                replies = [full_response(bad), full_response(good)]
+                with self.subTest(tool=tool, error=str(error)), patch.object(deps, '_run_hidden', side_effect=run), \
+                     patch('urllib.request.urlopen', side_effect=replies) as get:
+                    self.update.reset_mock()
+                    self.installer._install_one('ffmpeg', self.profile, {})
+                    self.assertEqual([call.args[0].full_url for call in get.call_args_list],
+                                     [url for _, url in self.profile['ffmpeg']])
+                    for name in ('ffmpeg.exe', 'ffprobe.exe'):
+                        self.assertEqual((self.bin / name).read_bytes(), b'new')
+                    installed = str((self.bin / 'ffmpeg.exe').resolve())
+                    self.update.assert_called_once_with({'custom_ffmpeg': '', 'ffmpeg': installed})
 
     def test_all_invalid_archives_keep_old_binaries(self):
         with patch('urllib.request.urlopen', side_effect=[full_response(b'zip'), full_response(self.archive(False))]), \

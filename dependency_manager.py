@@ -1,5 +1,5 @@
 """Core/dependency architecture checks, local discovery, mirror downloads, and diagnostics."""
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from functools import lru_cache, partial
 from pathlib import Path
 from stat import S_ISREG
@@ -544,39 +544,67 @@ def _verify_whisper_binary(path):
             raise ValueError('model.bin 的编码器或解码器数据不完整。')
 
 
+def _write_whisper_receipt(path, record):
+    """Replace the receipt atomically, closing the temporary file first on Windows."""
+    tmp = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                      prefix=path.name + '.', suffix='.tmp', delete=False)
+    staged = Path(tmp.name)
+    try:
+        with tmp:
+            json.dump(record, tmp)
+        staged.replace(path)
+    finally:
+        with suppress(OSError):
+            staged.unlink(missing_ok=True)
+
+
 def _whisper_weights_ok(path, identity, force_probe):
     """Imported conversions have their own digest. Older installations have no receipt."""
     global _WHISPER_CHECK
-    with _WHISPER_LOCK:
-        receipt_path = path.with_name(WHISPER_RECEIPT)
+    receipt_path = path.with_name(WHISPER_RECEIPT)
+    try:
+        original = receipt_path.read_text(encoding='utf-8')
+        record = json.loads(original)
+        if not isinstance(record, dict):
+            return False
+    except FileNotFoundError:
+        record = None
+    key = (path, identity, record)
+    if not force_probe and _WHISPER_CHECK and _WHISPER_CHECK[0] == key:
+        return _WHISPER_CHECK[1]
+    refresh_identity = False
+    if record is None:
         try:
-            record = json.loads(receipt_path.read_text(encoding='utf-8'))
-            if not isinstance(record, dict):
-                return False
-        except FileNotFoundError:
-            record = None
-        key = (path, identity, record)
-        if not force_probe and _WHISPER_CHECK and _WHISPER_CHECK[0] == key:
-            return _WHISPER_CHECK[1]
-        if record is None:
-            try:
-                _verify_whisper_binary(path)
-                ok = True
-            except ValueError:
-                ok = False
-        elif record.get('source') in ('official', 'local'):
-            expected = record.get('sha256')
-            if not isinstance(expected, str) or not re.fullmatch('[0-9a-f]{64}', expected):
-                return False
-            if record['source'] == 'official' and expected != WHISPER_DOWNLOAD_SHA256['model.bin']:
-                return False
-            unchanged = record.get('identity') == list(identity)
-            ok = (unchanged and not force_probe) or _sha256(path) == expected
-        else:
+            _verify_whisper_binary(path)
+            ok = True
+        except ValueError:
             ok = False
-        ok = ok and _model_identity(path.stat()) == identity
-        _WHISPER_CHECK = (key, ok)
-        return ok
+    elif record.get('source') in ('official', 'local'):
+        expected = record.get('sha256')
+        if not isinstance(expected, str) or not re.fullmatch('[0-9a-f]{64}', expected):
+            return False
+        if record['source'] == 'official' and expected != WHISPER_DOWNLOAD_SHA256['model.bin']:
+            return False
+        refresh_identity = record.get('identity') != list(identity)
+        ok = (not refresh_identity and not force_probe) or _sha256(path) == expected
+    else:
+        ok = False
+    ok = ok and _model_identity(path.stat()) == identity
+    if ok and refresh_identity:
+        # A portable copy keeps the digest but gets a new file identity.
+        # Don't overwrite a receipt replaced during the potentially long hash.
+        if receipt_path.read_text(encoding='utf-8') != original:
+            return False
+        updated = dict(record, identity=list(identity))
+        try:
+            _write_whisper_receipt(receipt_path, updated)
+        except OSError:
+            # Read-only media can still reuse the verification in this process.
+            pass
+        else:
+            key = (path, identity, updated)
+    _WHISPER_CHECK = (key, ok)
+    return ok
 
 
 def _publish_whisper(files, *, local=False):
@@ -592,24 +620,27 @@ def _publish_whisper(files, *, local=False):
     def record():
         receipt = {'source': 'local' if local else 'official', 'sha256': digest,
                    'identity': _model_identity(dest.stat())}
-        tmp = model.with_name(WHISPER_RECEIPT + '.tmp')
-        tmp.write_text(json.dumps(receipt), encoding='utf-8')
-        tmp.replace(dest.with_name(WHISPER_RECEIPT))
+        _write_whisper_receipt(dest.with_name(WHISPER_RECEIPT), receipt)
 
-    publish_files(files, verify=record)
+    # Keep a concurrent status check from refreshing the old receipt mid-install.
+    with _WHISPER_LOCK:
+        publish_files(files, verify=record)
 
 
 def _whisper_file_size(path, min_size, force_probe=False):
     """Return usable bytes, or zero for a missing, unreadable or broken file."""
     try:
-        stat = path.stat()
-        if not S_ISREG(stat.st_mode) or stat.st_size < min_size:
-            return 0
-        if path.suffix == '.json' and not _installed_json_ok(path.absolute(), _model_identity(stat)):
-            return 0
-        if path.name == 'model.bin' and not _whisper_weights_ok(path.absolute(), _model_identity(stat), force_probe):
-            return 0
-        return stat.st_size
+        # An install can finish while we wait. Read the identity and size
+        # under the same lock as the receipt so both refer to the same model.
+        with _WHISPER_LOCK if path.name == 'model.bin' else nullcontext():
+            stat = path.stat()
+            if not S_ISREG(stat.st_mode) or stat.st_size < min_size:
+                return 0
+            if path.suffix == '.json' and not _installed_json_ok(path.absolute(), _model_identity(stat)):
+                return 0
+            if path.name == 'model.bin' and not _whisper_weights_ok(path.absolute(), _model_identity(stat), force_probe):
+                return 0
+            return stat.st_size
     except (OSError, ValueError):
         return 0
 

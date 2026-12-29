@@ -11,11 +11,25 @@ import workflow
 
 
 class LyricTests(unittest.TestCase):
-    def parse(self, text):
+    def parse(self, text, duration=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'demo.lrc'
             path.write_text(text, encoding='utf-8')
-            return read_subtitle_pair(path)
+            return read_subtitle_pair(path, duration=duration)
+
+    def test_open_lyric_at_or_past_media_end_reports_out_of_range(self):
+        for text in ('[00:02.00]雨', '[00:02.00]雨\n[00:02.00]下雨'):
+            for duration in (2, 1.999):
+                with self.subTest(text=text, duration=duration):
+                    with self.assertRaisesRegex(ValueError, '字幕开始时间超出视频长度'):
+                        self.parse(text, duration)
+
+    def test_open_bilingual_lyric_uses_only_a_known_later_media_end(self):
+        for duration, end in ((None, 3), (0, 3), (2.25, 2.25)):
+            with self.subTest(duration=duration):
+                jp, cn, _ = self.parse('[00:02.00]雨\n[00:02.00]下雨', duration)
+                for track in (jp, cn):
+                    self.assertEqual((track[0]['end'], track[0]['lrc_end']), (end, 'media'))
 
     def test_bilingual_brackets_and_bracket_only_lines(self):
         jp, cn, _ = self.parse(
